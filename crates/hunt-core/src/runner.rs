@@ -12,10 +12,12 @@ use serde_json::json;
 use crate::host::StepHost;
 use crate::protocol::{StepError, StepResult, StepStatus};
 use crate::suite::{ScenarioRun, StepRun};
+use crate::trace;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScenarioOutcome {
     pub scenario: ScenarioRun,
+    pub trace_id: String,
     pub steps: Vec<StepOutcome>,
     pub duration_ms: f64,
 }
@@ -23,6 +25,8 @@ pub struct ScenarioOutcome {
 #[derive(Debug, Clone, Serialize)]
 pub struct StepOutcome {
     pub step: StepRun,
+    /// The `traceparent` the Step's requests carried.
+    pub traceparent: Option<String>,
     pub status: StepStatus,
     pub error: Option<StepError>,
     pub duration_ms: f64,
@@ -46,10 +50,12 @@ impl ScenarioOutcome {
 
 pub async fn run_scenario(
     host: &StepHost,
+    run_id: &str,
     scenario: &ScenarioRun,
     step_timeout: Duration,
 ) -> Result<ScenarioOutcome> {
     let started = Instant::now();
+    let trace_id = trace::new_trace_id();
     host.request(
         "scenario.start",
         json!({
@@ -57,6 +63,8 @@ pub async fn run_scenario(
             "feature": scenario.feature,
             "name": scenario.name,
             "tags": scenario.tags,
+            "runId": run_id,
+            "traceId": trace_id,
         }),
         step_timeout,
     )
@@ -68,6 +76,7 @@ pub async fn run_scenario(
         if blocked {
             steps.push(StepOutcome {
                 step: step.clone(),
+                traceparent: None,
                 status: StepStatus::Skipped,
                 error: None,
                 duration_ms: 0.0,
@@ -75,6 +84,7 @@ pub async fn run_scenario(
             });
             continue;
         }
+        let step_trace = trace::step(run_id, &trace_id, &scenario.id, index);
         let outcome = match host
             .request(
                 "step.run",
@@ -86,6 +96,7 @@ pub async fn run_scenario(
                     "text": step.text,
                     "docString": step.doc_string,
                     "table": step.table,
+                    "trace": step_trace,
                 }),
                 step_timeout,
             )
@@ -95,6 +106,7 @@ pub async fn run_scenario(
                 let r: StepResult = serde_json::from_value(value)?;
                 StepOutcome {
                     step: step.clone(),
+                    traceparent: Some(step_trace.traceparent.clone()),
                     status: r.status,
                     error: r.error,
                     duration_ms: r.duration_ms,
@@ -103,6 +115,7 @@ pub async fn run_scenario(
             }
             Err(e) => StepOutcome {
                 step: step.clone(),
+                traceparent: Some(step_trace.traceparent.clone()),
                 status: StepStatus::Failed,
                 error: Some(StepError {
                     message: e.to_string(),
@@ -129,6 +142,7 @@ pub async fn run_scenario(
 
     Ok(ScenarioOutcome {
         scenario: scenario.clone(),
+        trace_id,
         steps,
         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
     })

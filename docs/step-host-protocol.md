@@ -13,14 +13,18 @@ Both sides send requests. The core does not wait for one exchange to finish befo
 | Method | Params | Result |
 |---|---|---|
 | `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location }] }` |
-| `scenario.start` | `{ id, feature, name, tags }` | `null`. Runs `Before` hooks. |
-| `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table? }` | `{ status, durationMs, error?: { message, stack }, candidates? }` |
+| `scenario.start` | `{ id, feature, name, tags, runId, traceId }` | `null`. Runs `Before` hooks. |
+| `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace }` | `{ status, durationMs, error?: { message, stack }, candidates? }` |
 | `scenario.end` | `{ id }` | `null`. Runs `After` hooks. |
 | `shutdown` | `null` | `null`, then the host exits. |
 
 `status` is one of `passed`, `failed`, `undefined` (no definition matches), or `ambiguous` (more than one matches; `candidates` lists them). The core marks the Steps after a non-passing Step as `skipped` without sending them.
 
 Steps are matched in the host, using Cucumber Expressions or regular expressions. A doc string and then a data table are appended to the Step function's arguments.
+
+## Trace context
+
+The core gives every Scenario run one W3C trace id and every Step a new span id. `step.run.trace` is `{ traceId, spanId, traceparent, baggage }`, and `baggage` is `hunt.run=<run>,hunt.scenario=<scenario id>,hunt.step=<index>`. In the SDK, `ctx.trace` and `ctx.traceHeaders()` expose it, and `ctx.fetch` adds it to requests, merging with any `baggage` the Step sets. Decoy scopes Stubs by `hunt.scenario`, and Stalker files Function Coverage under the same entries.
 
 ## Host → core
 

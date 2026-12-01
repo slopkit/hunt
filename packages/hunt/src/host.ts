@@ -16,9 +16,11 @@ import {
 import {
   PROTOCOL_VERSION,
   registry,
+  withTraceHeaders,
   type Context,
   type ScenarioInfo,
   type StepDefinition,
+  type StepTrace,
 } from "./index.js";
 
 // Keep stdout clean for the protocol.
@@ -104,13 +106,38 @@ async function initialize(params: { protocolVersion: string; stepFiles: string[]
   };
 }
 
-// Scenario contexts by id.
-const contexts = new Map<string, Context>();
+// Scenario contexts by id, with the trace of the Step running in each.
+interface Live {
+  ctx: Context;
+  trace: StepTrace;
+}
+const contexts = new Map<string, Live>();
 
-function makeContext(info: ScenarioInfo): Context {
-  return {
+function makeContext(info: ScenarioInfo): Live {
+  const live = {
+    trace: {
+      traceId: info.traceId,
+      spanId: "0000000000000000",
+      traceparent: `00-${info.traceId}-0000000000000000-01`,
+      baggage: "",
+    } as StepTrace,
+  } as Live;
+  live.ctx = {
     scenario: info,
     state: {},
+    get trace() {
+      return live.trace;
+    },
+    traceHeaders() {
+      return { traceparent: live.trace.traceparent, baggage: live.trace.baggage };
+    },
+    fetch(input, init) {
+      const headers = withTraceHeaders(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+        live.trace,
+      );
+      return fetch(input, { ...init, headers });
+    },
     log(message: string) {
       notifyCore("log", { scenarioId: info.id, message });
     },
@@ -118,6 +145,7 @@ function makeContext(info: ScenarioInfo): Context {
       return callCore<T>(method, { scenarioId: info.id, ...(params as object) });
     },
   };
+  return live;
 }
 
 function errorOf(e: unknown) {
@@ -126,17 +154,17 @@ function errorOf(e: unknown) {
 }
 
 async function scenarioStart(info: ScenarioInfo) {
-  const ctx = makeContext(info);
-  contexts.set(info.id, ctx);
-  for (const hook of registry.before) await hook(ctx);
+  const live = makeContext(info);
+  contexts.set(info.id, live);
+  for (const hook of registry.before) await hook(live.ctx);
   return null;
 }
 
 async function scenarioEnd(params: { id: string }) {
-  const ctx = contexts.get(params.id);
+  const live = contexts.get(params.id);
   contexts.delete(params.id);
-  if (!ctx) return null;
-  for (const hook of registry.after) await hook(ctx);
+  if (!live) return null;
+  for (const hook of registry.after) await hook(live.ctx);
   return null;
 }
 
@@ -145,9 +173,12 @@ async function stepRun(params: {
   text: string;
   docString?: string | null;
   table?: string[][] | null;
+  trace?: StepTrace;
 }) {
-  const ctx = contexts.get(params.scenarioId);
-  if (!ctx) throw new Error(`unknown scenario ${params.scenarioId}`);
+  const live = contexts.get(params.scenarioId);
+  if (!live) throw new Error(`unknown scenario ${params.scenarioId}`);
+  if (params.trace) live.trace = params.trace;
+  const ctx = live.ctx;
 
   const matches = compiled
     .map((c) => ({ c, args: c.expression.match(params.text) }))

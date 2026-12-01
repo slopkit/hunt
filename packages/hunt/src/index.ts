@@ -25,6 +25,17 @@ export interface ScenarioInfo {
   feature: string;
   name: string;
   tags: string[];
+  runId: string;
+  traceId: string;
+}
+
+/** W3C trace context of the Step that is running. */
+export interface StepTrace {
+  traceId: string;
+  spanId: string;
+  traceparent: string;
+  /** `hunt.run`, `hunt.scenario` and `hunt.step` entries. */
+  baggage: string;
 }
 
 /** Per-Scenario context passed as the first argument to every Step. */
@@ -36,6 +47,24 @@ export interface Context {
   log(message: string): void;
   /** Calls a Hunt core service (browser, snapshots, stubs...). */
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  /** Trace context of the running Step. Changes with every Step. */
+  readonly trace: StepTrace;
+  /** Headers that tie a request to the running Step: `traceparent` and `baggage`. */
+  traceHeaders(): Record<string, string>;
+  /**
+   * `fetch` that adds the running Step's `traceparent` and `baggage`.
+   * Existing `baggage` entries in `init.headers` are kept.
+   */
+  fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
+}
+
+/** Adds `traceparent` and merges `baggage` into `headers`. */
+export function withTraceHeaders(headers: HeadersInit | undefined, trace: StepTrace): Headers {
+  const h = new Headers(headers);
+  h.set("traceparent", trace.traceparent);
+  const existing = h.get("baggage");
+  h.set("baggage", existing ? `${existing},${trace.baggage}` : trace.baggage);
+  return h;
 }
 
 export type StepFn = (ctx: Context, ...args: any[]) => unknown | Promise<unknown>;

@@ -110,9 +110,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let scenarios = selected(&config, tags.as_deref())?;
             let host = start_host(&config).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
+            let run_id = hunt_core::trace::random_hex(8);
             let mut outcomes = Vec::new();
             for scenario in &scenarios {
-                let outcome = runner::run_scenario(&host, scenario, timeout).await?;
+                let outcome = runner::run_scenario(&host, &run_id, scenario, timeout).await?;
                 if json {
                     println!("{}", serde_json::to_string(&outcome)?);
                 } else {
