@@ -23,6 +23,7 @@ import {
   type StepTrace,
 } from "./index.js";
 import { addStub, removeStubs, stubCalls } from "./stubs.js";
+import { makeBrowser } from "./browser.js";
 
 // Keep stdout clean for the protocol.
 for (const name of ["log", "info", "debug"] as const) {
@@ -148,6 +149,9 @@ function makeContext(info: ScenarioInfo): Live {
     call<T>(method: string, params?: unknown) {
       return callCore<T>(method, { scenarioId: info.id, ...(params as object) });
     },
+    browser: makeBrowser((method, params) =>
+      callCore(method, { scenarioId: info.id, ...(params as object) }),
+    ),
     async stub(rule) {
       live.stubbed = true;
       return addStub(rule, info.runId, info.traceId);

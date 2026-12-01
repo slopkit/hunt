@@ -7,12 +7,19 @@
 //! runtime = ["node"]               # or ["bun"], ["deno", "run", "-A"]
 //! # host = "node_modules/@slopkit/hunt/dist/host.js"   # default
 //! # step_timeout_secs = 30
+//! # artifacts = ".hunt/runs"
+//!
+//! [browser]                        # optional
+//! adapter = "agent-browser"
+//! args = ["--headed"]              # Browser Host and launch flags
 //! ```
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+
+use crate::browser::BrowserConfig;
 
 pub const FILE_NAME: &str = "hunt.toml";
 
@@ -29,6 +36,11 @@ pub struct Config {
     pub host: PathBuf,
     #[serde(default = "default_step_timeout")]
     pub step_timeout_secs: u64,
+    /// Where screenshots and other run artifacts go.
+    #[serde(default = "default_artifacts")]
+    pub artifacts: PathBuf,
+    #[serde(default)]
+    pub browser: BrowserConfig,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
@@ -45,6 +57,9 @@ fn default_runtime() -> Vec<String> {
 }
 fn default_host() -> PathBuf {
     "node_modules/@slopkit/hunt/dist/host.js".into()
+}
+fn default_artifacts() -> PathBuf {
+    ".hunt/runs".into()
 }
 fn default_step_timeout() -> u64 {
     30

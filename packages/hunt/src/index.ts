@@ -13,7 +13,10 @@
  * in `hunt.toml` (Node, Bun or Deno). Terms follow Hunt's CONTEXT.md.
  */
 
+import type { Browser } from "./browser.js";
 import type { StubCall, StubCallFilter, StubRule } from "./stubs.js";
+
+export type { Browser, Target } from "./browser.js";
 
 export type { PathMatch, StubCall, StubCallFilter, StubResponse, StubRule } from "./stubs.js";
 
@@ -68,6 +71,8 @@ export interface Context {
   stub(rule: StubRule): Promise<string>;
   /** Calls Decoy intercepted for this Scenario run, oldest first. */
   stubCalls(filter?: StubCallFilter): Promise<StubCall[]>;
+  /** This Scenario run's browser, opened on first use. */
+  readonly browser: Browser;
 }
 
 /** Adds `traceparent` and merges `baggage` into `headers`. */

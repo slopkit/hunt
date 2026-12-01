@@ -6,7 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use hunt_core::config::Config;
-use hunt_core::host::{BasicServices, StepHost};
+use hunt_core::browser::AgentBrowser;
+use hunt_core::host::{CoreServices, StepHost};
+use hunt_core::services::HuntServices;
 use hunt_core::protocol::StepStatus;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
@@ -93,7 +95,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Steps { json } => {
-            let host = start_host(&config).await?;
+            let services = Arc::new(services(&config, "steps"));
+            let host = start_host(&config, services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
             } else {
@@ -108,12 +111,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Run { tags, json } => {
             let scenarios = selected(&config, tags.as_deref())?;
-            let host = start_host(&config).await?;
-            let timeout = Duration::from_secs(config.step_timeout_secs);
             let run_id = hunt_core::trace::random_hex(8);
+            let services = Arc::new(services(&config, &run_id));
+            let host = start_host(&config, services.clone()).await?;
+            let timeout = Duration::from_secs(config.step_timeout_secs);
             let mut outcomes = Vec::new();
             for scenario in &scenarios {
-                let outcome = runner::run_scenario(&host, &run_id, scenario, timeout).await?;
+                let outcome = runner::run_scenario(&host, &services, &run_id, scenario, timeout).await?;
                 if json {
                     println!("{}", serde_json::to_string(&outcome)?);
                 } else {
@@ -145,10 +149,17 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     Ok(out)
 }
 
-async fn start_host(config: &Config) -> Result<StepHost> {
+fn services(config: &Config, run_id: &str) -> HuntServices {
+    let artifacts = config.root.join(&config.artifacts).join(run_id);
+    HuntServices {
+        browser: AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
+    }
+}
+
+async fn start_host<S: CoreServices>(config: &Config, services: Arc<S>) -> Result<StepHost> {
     let command = config.host_command()?;
     let files = config.step_files()?;
-    StepHost::start(&command, &config.root, &files, Arc::new(BasicServices))
+    StepHost::start(&command, &config.root, &files, services)
         .await
         .context("starting the Step Host")
 }

@@ -14,3 +14,14 @@ for runtime in node bun "deno run -A"; do
   echo "== $runtime"
   ./target/debug/hunt -C examples/basic --runtime "$runtime" run
 done
+
+if command -v agent-browser >/dev/null; then
+  (cd examples/browser && npm install --no-audit --no-fund >/dev/null 2>&1)
+  for runtime in node bun; do
+    command -v "$runtime" >/dev/null || continue
+    echo "== browser on $runtime"
+    ./target/debug/hunt -C examples/browser --runtime "$runtime" run
+  done
+else
+  echo "skip: agent-browser not on PATH"
+fi

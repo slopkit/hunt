@@ -12,6 +12,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 - `hunt steps`: the Step definitions a Step Host loads.
 - `hunt run [--tags EXPR] [--json]`: runs Scenarios one at a time through a Step Host ([protocol](docs/step-host-protocol.md)).
 - Trace context: every Step gets a `traceparent` and `baggage` (`hunt.run`, `hunt.trace`, `hunt.scenario`, `hunt.step`); `ctx.fetch` sends them.
+- Browser: `ctx.browser` (open, click, fill, text, waitFor, screenshot, snapshot, vitals, a11y...) through the agent-browser Browser Adapter, one browser per Scenario run, with the Step's trace headers on every request ([docs/browser.md](docs/browser.md)).
 - Stubs: `ctx.stub(rule)` registers a Decoy Rule scoped to the Scenario run, `ctx.stubCalls()` reads Decoy's Call Journal, and the Rules are removed when the Scenario ends (`scripts/test-stubs.sh`).
 - `@slopkit/hunt` (`packages/hunt`): `Given`/`When`/`Then`/`Step`, `Before`/`After`, Cucumber Expressions. Runs on Node and Bun.
 

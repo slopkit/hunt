@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::host::StepHost;
+use crate::services::HuntServices;
 use crate::protocol::{StepError, StepResult, StepStatus};
 use crate::suite::{ScenarioRun, StepRun};
 use crate::trace;
@@ -50,6 +51,7 @@ impl ScenarioOutcome {
 
 pub async fn run_scenario(
     host: &StepHost,
+    services: &HuntServices,
     run_id: &str,
     scenario: &ScenarioRun,
     step_timeout: Duration,
@@ -85,6 +87,7 @@ pub async fn run_scenario(
             continue;
         }
         let step_trace = trace::step(run_id, &trace_id, &scenario.id, index);
+        services.step_started(&scenario.id, &trace_id, &step_trace).await;
         let outcome = match host
             .request(
                 "step.run",
@@ -139,6 +142,7 @@ pub async fn run_scenario(
     if let Err(e) = end {
         eprintln!("hunt: scenario.end failed for {}: {e}", scenario.id);
     }
+    services.scenario_ended(&scenario.id).await;
 
     Ok(ScenarioOutcome {
         scenario: scenario.clone(),
