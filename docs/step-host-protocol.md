@@ -24,7 +24,7 @@ Steps are matched in the host, using Cucumber Expressions or regular expressions
 
 ## Trace context
 
-The core gives every Scenario run one W3C trace id and every Step a new span id. `step.run.trace` is `{ traceId, spanId, traceparent, baggage }`, and `baggage` is `hunt.run=<run>,hunt.scenario=<scenario id>,hunt.step=<index>`. In the SDK, `ctx.trace` and `ctx.traceHeaders()` expose it, and `ctx.fetch` adds it to requests, merging with any `baggage` the Step sets. Decoy scopes Stubs by `hunt.scenario`, and Stalker files Function Coverage under the same entries.
+The core gives every Scenario run one W3C trace id and every Step a new span id. `step.run.trace` is `{ traceId, spanId, traceparent, baggage }`, and `baggage` is `hunt.run=<run>,hunt.trace=<trace id>,hunt.scenario=<scenario id>,hunt.step=<index>`. `hunt.trace` has a fixed length, so it is the entry to match on with a substring test: `hunt.scenario=x.feature:1` is a prefix of `x.feature:12`. In the SDK, `ctx.trace` and `ctx.traceHeaders()` expose it, and `ctx.fetch` adds it to requests, merging with any `baggage` the Step sets. Decoy Rules for Stubs match on `hunt.trace`, and Stalker files Function Coverage under the same entries.
 
 ## Host → core
 

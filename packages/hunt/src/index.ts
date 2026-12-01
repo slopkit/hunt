@@ -13,6 +13,10 @@
  * in `hunt.toml` (Node, Bun or Deno). Terms follow Hunt's CONTEXT.md.
  */
 
+import type { StubCall, StubCallFilter, StubRule } from "./stubs.js";
+
+export type { PathMatch, StubCall, StubCallFilter, StubResponse, StubRule } from "./stubs.js";
+
 export const PROTOCOL_VERSION = "0.1";
 
 export type StepKeyword = "Given" | "When" | "Then" | "Step";
@@ -56,6 +60,14 @@ export interface Context {
    * Existing `baggage` entries in `init.headers` are kept.
    */
   fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
+  /**
+   * Registers a Stub for this Scenario: a Decoy Rule that only answers
+   * requests carrying this Scenario run's baggage. Removed when the Scenario
+   * ends. Returns the Decoy Rule id.
+   */
+  stub(rule: StubRule): Promise<string>;
+  /** Calls Decoy intercepted for this Scenario run, oldest first. */
+  stubCalls(filter?: StubCallFilter): Promise<StubCall[]>;
 }
 
 /** Adds `traceparent` and merges `baggage` into `headers`. */

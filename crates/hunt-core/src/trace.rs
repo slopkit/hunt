@@ -10,6 +10,10 @@ use serde::Serialize;
 pub const BAGGAGE_RUN: &str = "hunt.run";
 pub const BAGGAGE_SCENARIO: &str = "hunt.scenario";
 pub const BAGGAGE_STEP: &str = "hunt.step";
+/// The Scenario run's trace id. Fixed length, so a substring match on it
+/// cannot confuse two Scenarios (unlike `hunt.scenario`, where `x:1` is a
+/// prefix of `x:12`). Stubs are scoped by this entry.
+pub const BAGGAGE_TRACE: &str = "hunt.trace";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +41,7 @@ pub fn step(run_id: &str, trace_id: &str, scenario_id: &str, index: usize) -> St
     StepTrace {
         traceparent: format!("00-{trace_id}-{span_id}-01"),
         baggage: format!(
-            "{BAGGAGE_RUN}={},{BAGGAGE_SCENARIO}={},{BAGGAGE_STEP}={index}",
+            "{BAGGAGE_RUN}={},{BAGGAGE_TRACE}={trace_id},{BAGGAGE_SCENARIO}={},{BAGGAGE_STEP}={index}",
             encode(run_id),
             encode(scenario_id)
         ),
@@ -74,7 +78,7 @@ mod tests {
         assert_eq!(t.traceparent, format!("00-{trace}-{}-01", t.span_id));
         assert_eq!(
             t.baggage,
-            "hunt.run=run1,hunt.scenario=features/a%20b.feature:12,hunt.step=3"
+            format!("hunt.run=run1,hunt.trace={trace},hunt.scenario=features/a%20b.feature:12,hunt.step=3")
         );
     }
 }

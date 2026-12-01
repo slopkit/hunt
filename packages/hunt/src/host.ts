@@ -22,6 +22,7 @@ import {
   type StepDefinition,
   type StepTrace,
 } from "./index.js";
+import { addStub, removeStubs, stubCalls } from "./stubs.js";
 
 // Keep stdout clean for the protocol.
 for (const name of ["log", "info", "debug"] as const) {
@@ -110,11 +111,14 @@ async function initialize(params: { protocolVersion: string; stepFiles: string[]
 interface Live {
   ctx: Context;
   trace: StepTrace;
+  /** Whether this Scenario registered Stubs that must be removed at the end. */
+  stubbed: boolean;
 }
 const contexts = new Map<string, Live>();
 
 function makeContext(info: ScenarioInfo): Live {
   const live = {
+    stubbed: false,
     trace: {
       traceId: info.traceId,
       spanId: "0000000000000000",
@@ -144,6 +148,13 @@ function makeContext(info: ScenarioInfo): Live {
     call<T>(method: string, params?: unknown) {
       return callCore<T>(method, { scenarioId: info.id, ...(params as object) });
     },
+    async stub(rule) {
+      live.stubbed = true;
+      return addStub(rule, info.runId, info.traceId);
+    },
+    stubCalls(filter = {}) {
+      return stubCalls(filter, info.traceId);
+    },
   };
   return live;
 }
@@ -164,7 +175,11 @@ async function scenarioEnd(params: { id: string }) {
   const live = contexts.get(params.id);
   contexts.delete(params.id);
   if (!live) return null;
-  for (const hook of registry.after) await hook(live.ctx);
+  try {
+    for (const hook of registry.after) await hook(live.ctx);
+  } finally {
+    if (live.stubbed) await removeStubs(live.ctx.scenario.runId, live.ctx.scenario.traceId);
+  }
   return null;
 }
 
