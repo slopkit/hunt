@@ -1,0 +1,115 @@
+//! `hunt.toml`: where a product's Features and Step definitions live and which
+//! JavaScript runtime runs its Step Host.
+//!
+//! ```toml
+//! features = "features"            # directory or file, relative to hunt.toml
+//! steps = ["steps/**/*.ts"]        # Step definition globs
+//! runtime = ["node"]               # or ["bun"], ["deno", "run", "-A"]
+//! # host = "node_modules/@slopkit/hunt/dist/host.js"   # default
+//! # step_timeout_secs = 30
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+pub const FILE_NAME: &str = "hunt.toml";
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default = "default_features")]
+    pub features: PathBuf,
+    #[serde(default = "default_steps")]
+    pub steps: Vec<String>,
+    #[serde(default = "default_runtime")]
+    pub runtime: Vec<String>,
+    #[serde(default = "default_host")]
+    pub host: PathBuf,
+    #[serde(default = "default_step_timeout")]
+    pub step_timeout_secs: u64,
+    /// Directory holding `hunt.toml`; everything else is relative to it.
+    #[serde(skip)]
+    pub root: PathBuf,
+}
+
+fn default_features() -> PathBuf {
+    "features".into()
+}
+fn default_steps() -> Vec<String> {
+    vec!["steps/**/*.ts".into(), "steps/**/*.js".into()]
+}
+fn default_runtime() -> Vec<String> {
+    vec!["node".into()]
+}
+fn default_host() -> PathBuf {
+    "node_modules/@slopkit/hunt/dist/host.js".into()
+}
+fn default_step_timeout() -> u64 {
+    30
+}
+
+impl Config {
+    /// Reads `hunt.toml` from `dir` or the nearest parent.
+    pub fn find(dir: &Path) -> Result<Self> {
+        let dir = dir
+            .canonicalize()
+            .with_context(|| format!("no such directory {}", dir.display()))?;
+        for candidate in dir.ancestors() {
+            let path = candidate.join(FILE_NAME);
+            if path.is_file() {
+                return Self::read(&path);
+            }
+        }
+        bail!("no {FILE_NAME} in {} or its parents", dir.display())
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let mut config: Config =
+            toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
+        config.root = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Ok(config)
+    }
+
+    pub fn features_path(&self) -> PathBuf {
+        self.root.join(&self.features)
+    }
+
+    /// Step definition files matched by `steps`, sorted and de-duplicated.
+    pub fn step_files(&self) -> Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        for pattern in &self.steps {
+            let full = self.root.join(pattern);
+            let full = full.to_str().context("step glob is not UTF-8")?;
+            for entry in glob::glob(full).with_context(|| format!("bad glob {pattern}"))? {
+                let path = entry?;
+                if !path.components().any(|c| c.as_os_str() == "node_modules") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
+
+    /// The full command that starts the Step Host.
+    pub fn host_command(&self) -> Result<Vec<String>> {
+        let host = self.root.join(&self.host);
+        if !host.is_file() {
+            bail!(
+                "Step Host entry {} not found; install @slopkit/hunt or set `host` in {FILE_NAME}",
+                host.display()
+            );
+        }
+        let mut cmd = self.runtime.clone();
+        cmd.push(host.display().to_string());
+        Ok(cmd)
+    }
+}

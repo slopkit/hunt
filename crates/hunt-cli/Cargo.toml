@@ -1,0 +1,15 @@
+[package]
+name = "hunt-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+hunt-core = { version = "0.1.0", path = "../hunt-core" }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["full"] }
+
+[[bin]]
+name = "hunt"
+path = "src/main.rs"

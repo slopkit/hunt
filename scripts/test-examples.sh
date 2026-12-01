@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Runs the example suite under every available JavaScript runtime.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd examples/basic && npm install --no-audit --no-fund >/dev/null 2>&1)
+cargo build -q
+for runtime in node bun "deno run -A"; do
+  if ! command -v "${runtime%% *}" >/dev/null; then
+    echo "skip: ${runtime%% *} not on PATH"
+    continue
+  fi
+  echo "== $runtime"
+  ./target/debug/hunt -C examples/basic --runtime "$runtime" run
+done
