@@ -1,0 +1,28 @@
+{
+  "name": "@slopkit/hunt",
+  "version": "0.1.0",
+  "description": "Step definition SDK and Step Host for SlopKit Hunt",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./host": "./dist/host.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p .",
+    "prepare": "tsc -p ."
+  },
+  "dependencies": {
+    "@cucumber/cucumber-expressions": "^18.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

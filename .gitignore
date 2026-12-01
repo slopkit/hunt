@@ -4,3 +4,4 @@
 /.devenv.flake.nix
 /.direnv/
 node_modules/
+dist/
