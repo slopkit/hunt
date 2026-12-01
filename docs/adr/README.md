@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.md). Research: [`../research/`](../research/).
+
+| ADR | Title |
+|---|---|
+| [2026-12-01](./2026-12-01-gherkin-rust-core-ts-step-host-adr.md) | Gherkin Scenarios, Rust core, TypeScript Steps in a Step Host |
+| [2026-12-01](./2026-12-01-hunt-browser-api-agent-browser-first-adr.md) | Hunt's own browser API; agent-browser is the only v1 Adapter |
+| [2026-12-01](./2026-12-01-sibling-products-adr.md) | Time, interception and observability are sibling products |
+| [2026-12-01](./2026-12-01-stubs-are-decoy-rules-adr.md) | Stubs are Decoy rules scoped by baggage |
+| [2026-12-01](./2026-12-01-mapping-runs-from-stalker-adr.md) | Step-to-code mapping from Mapping Runs using Stalker data |
+| [2026-12-01](./2026-12-01-jest-style-snapshots-adr.md) | Jest-style Snapshots; MR approval accepts changes |
+
+Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.
