@@ -7,11 +7,16 @@
 //! runtime = ["node"]               # or ["bun"], ["deno", "run", "-A"]
 //! # host = "node_modules/@slopkit/hunt/dist/host.js"   # default
 //! # step_timeout_secs = 30
+//! # workers = 1                     # Step Hosts running Scenarios in parallel
 //! # artifacts = ".hunt/runs"
 //!
 //! [snapshots]                      # optional
 //! media = ".hunt/media"            # screenshot store until the hosted service
 //! tolerance_percent = 0.0          # differing pixels a screenshot may have
+//!
+//! [data_sources.app]               # optional: read-only Postgres for Steps (ctx.db)
+//! url_env = "APP_DATABASE_URL"     # or `url = "postgres://readonly@host/db"`
+//! # statement_timeout_secs = 10    # max_rows = 1000    tls_ca_file = "ca.pem"
 //!
 //! [browser]                        # optional
 //! adapter = "agent-browser"
@@ -40,6 +45,9 @@ pub struct Config {
     pub host: PathBuf,
     #[serde(default = "default_step_timeout")]
     pub step_timeout_secs: u64,
+    /// Step Hosts that run Scenarios in parallel (`hunt run --workers`).
+    #[serde(default = "default_workers")]
+    pub workers: usize,
     /// Where screenshots and other run artifacts go.
     #[serde(default = "default_artifacts")]
     pub artifacts: PathBuf,
@@ -47,6 +55,9 @@ pub struct Config {
     pub browser: BrowserConfig,
     #[serde(default)]
     pub snapshots: SnapshotSettings,
+    /// Read-only databases Steps can query, by name.
+    #[serde(default)]
+    pub data_sources: std::collections::BTreeMap<String, crate::datasource::DataSourceConfig>,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
@@ -92,6 +103,9 @@ fn default_host() -> PathBuf {
 }
 fn default_artifacts() -> PathBuf {
     ".hunt/runs".into()
+}
+fn default_workers() -> usize {
+    1
 }
 fn default_step_timeout() -> u64 {
     30

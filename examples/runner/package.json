@@ -1,0 +1,16 @@
+{
+  "name": "hunt-example-runner",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@slopkit/hunt": "file:../../packages/hunt"
+  },
+  "devDependencies": {
+    "@cucumber/gherkin": "^43.1.0",
+    "@cucumber/gherkin-streams": "^7.0.1",
+    "@cucumber/html-formatter": "^25.0.0",
+    "@cucumber/messages": "^35.0.0",
+    "@cucumber/query": "^16.4.0",
+    "ajv": "^8.17.1"
+  }
+}

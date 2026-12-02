@@ -1,0 +1,22 @@
+// Hunt Snapshot v1
+
+exports[`Reading rows with parameters 1`] = `
+[
+  {
+    "active": true,
+    "id": 2,
+    "meta": null,
+    "name": "Grace",
+    "plan": "paid",
+  },
+  {
+    "active": true,
+    "id": 3,
+    "meta": {
+      "seats": 10,
+    },
+    "name": "Linus",
+    "plan": "paid",
+  },
+]
+`;

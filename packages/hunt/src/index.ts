@@ -16,9 +16,11 @@
 import type { Browser } from "./browser.js";
 import type { StubCall, StubCallFilter, StubRule } from "./stubs.js";
 import type { Clock } from "./clock.js";
+import type { Db } from "./db.js";
 import type { Expectation, ScreenOptions, ScreenResult } from "./snapshot.js";
 
 export type { Browser, Target } from "./browser.js";
+export type { Db, DataSource, Row } from "./db.js";
 
 export { ClockDriver } from "./clock.js";
 export { Serializer, hideKeys, serialize } from "./snapshot.js";
@@ -85,6 +87,11 @@ export interface Context {
    * Scenario that shifts the clock is reset when it ends.
    */
   readonly clock: Clock;
+  /**
+   * Read-only SQL against the Data Sources in hunt.toml:
+   * `await ctx.db.query("select * from users where id = $1", [id])`.
+   */
+  readonly db: Db;
   /**
    * Declares that the Scenario reached a Screen (and optional Screen State).
    * With a browser open, its screenshot is compared with the Baseline.

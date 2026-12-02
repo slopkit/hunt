@@ -102,6 +102,12 @@ impl StepHost {
                 };
                 match (&msg.method, &msg.id) {
                     // Request or notification from the host.
+                    // Notifications are handled in order, before any later
+                    // response, so a Step's `log` lines are in before it ends.
+                    (Some(method), None) => {
+                        let params = msg.params.unwrap_or(Value::Null);
+                        let _ = services.handle(method, params).await;
+                    }
                     (Some(method), id) => {
                         let services = services.clone();
                         let reply = reply.clone();

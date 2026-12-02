@@ -14,3 +14,8 @@ sha2 = "0.10"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 toml = "1.2.3"
+tokio-postgres = "0.7.18"
+tokio-postgres-rustls = "0.14.0"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+bytes = "1"

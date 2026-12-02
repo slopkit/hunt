@@ -20,7 +20,15 @@ _Avoid_: action, keyword, command
 
 **Step Host**:
 The process, running in whatever JavaScript runtime the product team chooses, where a product's Step definitions run on Hunt's behalf.
-_Avoid_: worker, step runner, plugin process
+_Avoid_: step runner, plugin process
+
+**Worker**:
+One of the parallel lanes of a run. Each Worker has its own Step Host and runs one Scenario at a time.
+_Avoid_: thread, runner, agent
+
+**Controlled Scenario**:
+A Scenario tagged `@controlled` because it holds the whole Environment, for example by shifting the clock. It runs alone: no other Scenario runs while it does.
+_Avoid_: exclusive Scenario, serial Scenario
 
 ### Browser
 
@@ -65,6 +73,12 @@ _Avoid_: time backend, clock plugin
 **Stub**:
 A stand-in for a third-party service (payments, email, SMS, OAuth) in a Controlled Environment. A Scenario's Given Steps register it as Decoy rules that apply to that Scenario only.
 _Avoid_: mock, fake, double, simulator
+
+### Data
+
+**Data Source**:
+A read-only connection to a product's database that Steps query to check what a flow left behind. It works on any Environment, so it can never change data: Hunt refuses a role that has write privileges and only runs queries.
+_Avoid_: database fixture, seed, test database
 
 ### Code mapping
 

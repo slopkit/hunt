@@ -31,6 +31,9 @@ pub enum Update {
     All,
     /// `--ci`: write nothing; a missing Snapshot fails.
     None,
+    /// An Exploration: write nothing, and a missing Snapshot is "unrecorded",
+    /// not a failure. A mismatch still fails, as it would in a run.
+    Explore,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -40,6 +43,9 @@ pub enum Outcome {
     Written,
     Updated,
     Mismatch,
+    /// An Exploration saw a Snapshot the Baseline does not have, and did not
+    /// record it.
+    Unrecorded,
     /// A screenshot differs from the Baseline, whose image is not in the
     /// media store, so it cannot be compared. Not a failure.
     Unverified,
@@ -62,6 +68,7 @@ pub struct Summary {
     pub written: usize,
     pub updated: usize,
     pub failed: usize,
+    pub unrecorded: usize,
     pub unverified: usize,
     pub obsolete: usize,
     pub removed: usize,
@@ -74,6 +81,7 @@ impl Summary {
             (self.written, "written"),
             (self.updated, "updated"),
             (self.failed, "failed"),
+            (self.unrecorded, "unrecorded (not in the Baseline; an Exploration records nothing)"),
             (
                 self.unverified,
                 "unverified (Baseline image not in the media store)",
@@ -254,6 +262,7 @@ impl Snapshots {
     pub fn settle(&self, slot: &Slot, actual: &str, equal: bool) -> Outcome {
         let outcome = match (&slot.expected, equal, self.update) {
             (None, _, Update::None) => Outcome::Mismatch,
+            (None, _, Update::Explore) => Outcome::Unrecorded,
             (None, _, _) => Outcome::Written,
             (Some(_), true, _) => Outcome::Matched,
             (Some(_), false, Update::All) => Outcome::Updated,
@@ -294,6 +303,7 @@ impl Snapshots {
         let outcome = match (expected, self.update) {
             (Some(e), _) if e == actual => Outcome::Matched,
             (None, Update::None) => Outcome::Mismatch,
+            (None, Update::Explore) => Outcome::Unrecorded,
             (None, _) => Outcome::Written,
             (Some(_), Update::All) => Outcome::Updated,
             (Some(_), _) => Outcome::Mismatch,
@@ -315,6 +325,7 @@ impl Snapshots {
             Outcome::Written => s.written += 1,
             Outcome::Updated => s.updated += 1,
             Outcome::Mismatch => s.failed += 1,
+            Outcome::Unrecorded => s.unrecorded += 1,
             Outcome::Unverified => s.unverified += 1,
         }
     }
@@ -372,7 +383,7 @@ impl Snapshots {
             } else if count_obsolete {
                 st.summary.obsolete += stale.len();
             }
-            if file.dirty && self.update != Update::None {
+            if file.dirty && !matches!(self.update, Update::None | Update::Explore) {
                 save(path, &file.entries)?;
             }
         }
@@ -572,6 +583,7 @@ mod tests {
             name: name.into(),
             tags: vec![],
             line: 1,
+            scenario_line: 1,
             steps: vec![],
         }
     }

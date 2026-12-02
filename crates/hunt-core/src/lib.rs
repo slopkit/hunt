@@ -3,7 +3,10 @@
 
 pub mod browser;
 pub mod config;
+pub mod datasource;
+pub mod explore;
 pub mod host;
+pub mod messages;
 pub mod protocol;
 pub mod report;
 pub mod runner;

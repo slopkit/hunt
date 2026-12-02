@@ -84,6 +84,9 @@ pub struct StepDefinition {
     pub pattern: String,
     #[serde(default)]
     pub location: Option<String>,
+    /// The pattern is a regular expression, not a Cucumber Expression.
+    #[serde(default)]
+    pub regex: bool,
 }
 
 /// `step.run` result.
@@ -98,6 +101,34 @@ pub struct StepResult {
     /// Definitions that matched, when the status is `ambiguous`.
     #[serde(default)]
     pub candidates: Vec<String>,
+    /// Index into the host's definitions of the one that matched.
+    #[serde(default)]
+    pub definition: Option<usize>,
+    /// What the definition's expression captured.
+    #[serde(default)]
+    pub arguments: Vec<MatchArgument>,
+    /// What the Step returned, when the core asked for it (Explorations).
+    #[serde(default)]
+    pub value: Option<Value>,
+}
+
+/// A captured argument, shaped like Cucumber Messages' `StepMatchArgument`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchArgument {
+    pub group: MatchGroup,
+    #[serde(default)]
+    pub parameter_type_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MatchGroup {
+    #[serde(default)]
+    pub start: Option<usize>,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub children: Vec<MatchGroup>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

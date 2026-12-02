@@ -3,7 +3,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use std::collections::BTreeMap;
+use std::io::Write;
+
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hunt_core::config::Config;
 use hunt_core::browser::AgentBrowser;
@@ -13,6 +16,10 @@ use hunt_core::snapshots::{Snapshots, Update};
 use hunt_core::protocol::StepStatus;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
+use hunt_core::datasource::DataSources;
+use hunt_core::explore;
+use hunt_core::messages::MessageWriter;
+use hunt_core::runner::{RunOptions, ScenarioOutcome};
 use hunt_core::{report, runner};
 
 /// Hunt: end-to-end tests for deployed products.
@@ -31,6 +38,13 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Format {
+    Text,
+    Json,
+    Message,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// List Features, Scenarios and Steps.
@@ -47,13 +61,45 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check the Data Sources in hunt.toml: connect and verify the role cannot write.
+    Db {
+        /// Only this Data Source.
+        name: Option<String>,
+    },
+    /// Run Steps once, without a .feature file: an Exploration. Nothing is
+    /// recorded in the Baseline. Steps are arguments ("When I sign up as \"Ada\""),
+    /// or lines on stdin when there are none (or the argument is `-`). A line
+    /// without a keyword is a Step too; tables and doc strings follow their Step.
+    Explore {
+        /// The Steps, one per argument (an argument may span lines).
+        steps: Vec<String>,
+        /// Name of the Exploration, shown in the output and used by --save.
+        #[arg(long, default_value = "Exploration")]
+        name: String,
+        /// Write the Steps as a new Scenario in this .feature file (promote the Exploration).
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+        /// Print the outcome as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run Scenarios.
     Run {
         #[arg(long, short)]
         tags: Option<String>,
-        /// Print one JSON result per Scenario instead of text.
-        #[arg(long)]
+        /// Print one JSON result per Scenario instead of text (same as `--format json`).
+        #[arg(long, conflicts_with = "format")]
         json: bool,
+        /// Output format: text (default), json, or message (Cucumber Messages, NDJSON, on stdout).
+        #[arg(long, value_enum)]
+        format: Option<Format>,
+        /// Also write Cucumber Messages (NDJSON) to this file.
+        #[arg(long, value_name = "FILE")]
+        messages: Option<PathBuf>,
+        /// Step Hosts running Scenarios in parallel (default: `workers` in hunt.toml, else 1).
+        /// `@controlled` Scenarios always run alone.
+        #[arg(long, short = 'j')]
+        workers: Option<usize>,
         /// Accept changed Snapshots and remove obsolete ones.
         #[arg(long, short = 'u', conflicts_with = "ci")]
         update: bool,
@@ -102,7 +148,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Steps { json } => {
-            let services = Arc::new(services(&config, "steps", Update::None));
+            let services = Arc::new(services(&config, "steps", Update::None)?);
             let host = start_host(&config, services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
@@ -116,7 +162,76 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             host.shutdown().await?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { tags, json, update, ci } => {
+        Command::Db { name } => {
+            let sources = DataSources::new(&config.data_sources)?;
+            let names = match name {
+                Some(n) => vec![n],
+                None => sources.names(),
+            };
+            if names.is_empty() {
+                bail!("no [data_sources.<name>] in hunt.toml");
+            }
+            let mut ok = true;
+            for n in names {
+                match sources.get(Some(&n)).map_err(|e| anyhow::anyhow!(e.message))?.check().await {
+                    Ok(()) => println!("✓ {n}: connected, the role cannot write"),
+                    Err(e) => {
+                        ok = false;
+                        println!("✗ {e:#}");
+                    }
+                }
+            }
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        Command::Explore { steps, name, save, json } => {
+            let input = if steps.is_empty() || steps == ["-"] {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                text
+            } else {
+                steps.join("\n")
+            };
+            let lines = explore::normalize(&input)?;
+            let scenario = explore::compile(&name, &lines)?;
+            if let Some(path) = &save {
+                if path.exists() {
+                    bail!("{} exists; --save writes a new file", path.display());
+                }
+            }
+            let run_id = hunt_core::trace::random_hex(8);
+            let services = Arc::new(services(&config, &run_id, Update::Explore)?);
+            let host = start_host(&config, services.clone()).await?;
+            let timeout = Duration::from_secs(config.step_timeout_secs);
+            let options = RunOptions { capture_values: true };
+            let outcome = runner::run_scenario(&host, &services, &run_id, &scenario, timeout, options).await?;
+            host.shutdown().await?;
+            let ok = outcome.status() == StepStatus::Passed;
+            let snaps = services.snapshots.finish(false, false)?;
+            let screens = services.snapshots.screens();
+            if json {
+                println!("{}", serde_json::json!({ "outcome": outcome, "snapshots": snaps, "screens": screens }));
+            } else {
+                println!("Exploration (nothing is recorded in the Baseline)");
+                print!("{}", report::scenario(&outcome));
+                if let Some(line) = snaps.line() {
+                    println!("{line}");
+                }
+                for s in &screens {
+                    let state = s.state.as_deref().map(|st| format!(" · {st}")).unwrap_or_default();
+                    println!("Screen: {}{state}{}", s.screen, s.screenshot.as_ref().map(|p| format!("  {}", p.display())).unwrap_or_default());
+                }
+            }
+            if let Some(path) = &save {
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(path, explore::feature_text(&name, &lines, false))?;
+                eprintln!("hunt: saved the Steps as a Scenario in {}", path.display());
+            }
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        Command::Run { tags, json, format, messages, workers, update, ci } => {
+            let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
             let scenarios = selected(&config, tags.as_deref())?;
             let run_id = hunt_core::trace::random_hex(8);
             let mode = if update {
@@ -126,39 +241,107 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 Update::New
             };
-            let services = Arc::new(services(&config, &run_id, mode));
-            let host = start_host(&config, services.clone()).await?;
-            let timeout = Duration::from_secs(config.step_timeout_secs);
-            let mut outcomes = Vec::new();
-            for scenario in &scenarios {
-                let outcome = runner::run_scenario(&host, &services, &run_id, scenario, timeout).await?;
-                if json {
-                    println!("{}", serde_json::to_string(&outcome)?);
-                } else {
-                    print!("{}", report::scenario(&outcome));
-                }
-                outcomes.push(outcome);
+            let services = Arc::new(services(&config, &run_id, mode)?);
+            let workers = workers.unwrap_or(config.workers);
+            if workers == 0 {
+                bail!("workers must be at least 1");
             }
-            host.shutdown().await?;
+            let workers = workers.min(scenarios.len()).max(1);
+            let hosts = start_hosts(&config, &services, workers).await?;
+            let timeout = Duration::from_secs(config.step_timeout_secs);
+
+            // Where Cucumber Messages go: stdout (then human output goes to
+            // stderr) or a file.
+            let to_stdout = format == Format::Message;
+            let mut writer = match (&messages, to_stdout) {
+                (Some(path), _) => Some(MessageWriter::new(
+                    Box::new(std::io::BufWriter::new(std::fs::File::create(path)?)) as Box<dyn Write + Send>,
+                    &config.root,
+                )),
+                (None, true) => Some(MessageWriter::new(
+                    Box::new(std::io::stdout()) as Box<dyn Write + Send>,
+                    &config.root,
+                )),
+                (None, false) => None,
+            };
+            if let Some(w) = &mut writer {
+                w.start(&scenarios, &hosts[0].info.definitions, &hosts[0].info.runtime)?;
+            }
+            let say = |text: &str| {
+                if to_stdout {
+                    eprint!("{text}");
+                } else {
+                    print!("{text}");
+                }
+            };
+            if workers > 1 {
+                say(&format!("Running {} Scenarios on {workers} workers\n", scenarios.len()));
+            }
+
+            // Results are shown in Scenario order, each as one block.
+            let mut finished: BTreeMap<usize, ScenarioOutcome> = BTreeMap::new();
+            let mut next = 0;
+            let mut write_error = None;
+            let total = scenarios.len();
+            let order: Vec<String> = scenarios.iter().map(|s| s.id.clone()).collect();
+            let (outcomes, hosts) = runner::run_all(
+                hosts,
+                services.clone(),
+                &run_id,
+                scenarios,
+                timeout,
+                RunOptions::default(),
+                |index, outcome| {
+                    finished.insert(index, outcome.clone());
+                    while let Some(o) = finished.remove(&next) {
+                        next += 1;
+                        match format {
+                            Format::Json => println!("{}", serde_json::to_string(&o).unwrap_or_default()),
+                            _ => say(&report::scenario(&o)),
+                        }
+                        if let Some(w) = &mut writer {
+                            if let Err(e) = w.scenario(&o) {
+                                write_error.get_or_insert(e);
+                            }
+                        }
+                    }
+                },
+            )
+            .await?;
+            debug_assert_eq!(next, total);
+            for host in hosts {
+                host.shutdown().await?;
+            }
             let ok = outcomes.iter().all(|o| o.status() == StepStatus::Passed);
+            if let Some(w) = &mut writer {
+                w.finish(ok)?;
+            }
+            if let Some(e) = write_error {
+                return Err(e.context("writing Cucumber Messages"));
+            }
             // Obsolete Snapshots are only known after a full, passing run.
             let complete = tags.is_none() && ok;
             let snaps = services.snapshots.finish(update && complete, complete)?;
-            let screens = services.snapshots.screens();
+            let mut screens = services.snapshots.screens();
+            screens.sort_by_key(|r| (order.iter().position(|id| *id == r.scenario_id), r.step));
             let artifacts = config.root.join(&config.artifacts).join(&run_id);
             if !screens.is_empty() {
                 std::fs::create_dir_all(&artifacts)?;
                 std::fs::write(artifacts.join("screens.json"), serde_json::to_string_pretty(&screens)?)?;
             }
-            if json {
+            if format == Format::Json {
                 println!("{}", serde_json::json!({ "snapshots": snaps, "screens": screens }));
             } else {
-                println!("\n{}", report::summary(&outcomes));
+                say(&format!("\n{}\n", report::summary(&outcomes)));
                 if let Some(line) = snaps.line() {
-                    println!("{line}");
+                    say(&format!("{line}\n"));
                 }
                 if !screens.is_empty() {
-                    println!("Screens: {} reached ({})", screens.len(), artifacts.join("screens.json").display());
+                    say(&format!(
+                        "Screens: {} reached ({})\n",
+                        screens.len(),
+                        artifacts.join("screens.json").display()
+                    ));
                 }
             }
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
@@ -180,16 +363,33 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     Ok(out)
 }
 
-fn services(config: &Config, run_id: &str, update: Update) -> HuntServices {
+fn services(config: &Config, run_id: &str, update: Update) -> Result<HuntServices> {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
-    HuntServices {
-        browser: AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
-        snapshots: Snapshots::new(
+    Ok(HuntServices::new(
+        AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
+        Snapshots::new(
             update,
             config.root.join(&config.snapshots.media),
             config.snapshots.tolerance_percent,
         ),
+        DataSources::new(&config.data_sources)?,
+    ))
+}
+
+/// Starts `n` Step Hosts at once; each is its own process with its own state.
+async fn start_hosts(config: &Config, services: &Arc<HuntServices>, n: usize) -> Result<Vec<StepHost>> {
+    let mut starting = tokio::task::JoinSet::new();
+    for i in 0..n {
+        let (config, services) = (config.clone(), services.clone());
+        starting.spawn(async move { (i, start_host(&config, services).await) });
     }
+    let mut hosts = Vec::with_capacity(n);
+    while let Some(joined) = starting.join_next().await {
+        let (i, host) = joined?;
+        hosts.push((i, host?));
+    }
+    hosts.sort_by_key(|(i, _)| *i);
+    Ok(hosts.into_iter().map(|(_, h)| h).collect())
 }
 
 async fn start_host<S: CoreServices>(config: &Config, services: Arc<S>) -> Result<StepHost> {
