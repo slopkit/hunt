@@ -23,6 +23,7 @@ import {
   type StepTrace,
 } from "./index.js";
 import { addStub, removeStubs, stubCalls } from "./stubs.js";
+import { makeClock, resetClock } from "./clock.js";
 import { makeBrowser } from "./browser.js";
 
 // Keep stdout clean for the protocol.
@@ -114,12 +115,14 @@ interface Live {
   trace: StepTrace;
   /** Whether this Scenario registered Stubs that must be removed at the end. */
   stubbed: boolean;
+  clockShifted: boolean;
 }
 const contexts = new Map<string, Live>();
 
 function makeContext(info: ScenarioInfo): Live {
   const live = {
     stubbed: false,
+    clockShifted: false,
     trace: {
       traceId: info.traceId,
       spanId: "0000000000000000",
@@ -159,6 +162,9 @@ function makeContext(info: ScenarioInfo): Live {
     stubCalls(filter = {}) {
       return stubCalls(filter, info.traceId);
     },
+    clock: makeClock(() => {
+      live.clockShifted = true;
+    }),
   };
   return live;
 }
@@ -182,7 +188,11 @@ async function scenarioEnd(params: { id: string }) {
   try {
     for (const hook of registry.after) await hook(live.ctx);
   } finally {
-    if (live.stubbed) await removeStubs(live.ctx.scenario.runId, live.ctx.scenario.traceId);
+    try {
+      if (live.stubbed) await removeStubs(live.ctx.scenario.runId, live.ctx.scenario.traceId);
+    } finally {
+      if (live.clockShifted) await resetClock();
+    }
   }
   return null;
 }

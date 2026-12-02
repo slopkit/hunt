@@ -14,6 +14,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 - Trace context: every Step gets a `traceparent` and `baggage` (`hunt.run`, `hunt.trace`, `hunt.scenario`, `hunt.step`); `ctx.fetch` sends them.
 - Browser: `ctx.browser` (open, click, fill, text, waitFor, screenshot, snapshot, vitals, a11y...) through the agent-browser Browser Adapter, one browser per Scenario run, with the Step's trace headers on every request ([docs/browser.md](docs/browser.md)).
 - Stubs: `ctx.stub(rule)` registers a Decoy Rule scoped to the Scenario run, `ctx.stubCalls()` reads Decoy's Call Journal, and the Rules are removed when the Scenario ends (`scripts/test-stubs.sh`).
+- Clock Shifts: `ctx.clock.shift("15d")`, `shiftTo`, `advance`, `freeze`, `reset` go to every Clock Driver (Jetlag through `HUNT_JETLAG_URLS`, plus product drivers from `ClockDriver(...)`), and a Scenario that shifted the clock is reset when it ends ([docs/clock.md](docs/clock.md), `scripts/test-clock.sh`).
 - `@slopkit/hunt` (`packages/hunt`): `Given`/`When`/`Then`/`Step`, `Before`/`After`, Cucumber Expressions. Runs on Node and Bun.
 
 ## Try it
