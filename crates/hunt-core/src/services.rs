@@ -1,31 +1,217 @@
 //! The core services a Step Host can call during a run.
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::browser::AgentBrowser;
+use crate::browser::{AgentBrowser, slug_str};
 use crate::host::CoreServices;
 use crate::protocol::RpcError;
+use crate::snapshots::{IMAGE_PREFIX, InlineSite, Outcome, ScreenRecord, Snapshots, sha256_hex};
+use crate::suite::ScenarioRun;
 use crate::trace::StepTrace;
 
 pub struct HuntServices {
     pub browser: AgentBrowser,
+    pub snapshots: Snapshots,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchParams {
+    scenario_id: String,
+    name: Option<String>,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct InlineParams {
+    file: String,
+    line: usize,
+    column: usize,
+    value: String,
+    expected: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenParams {
+    scenario_id: String,
+    name: String,
+    state: Option<String>,
+    #[serde(default)]
+    mask: Vec<String>,
+    #[serde(default)]
+    full: bool,
+}
+
+fn failure(message: String) -> RpcError {
+    RpcError {
+        code: RpcError::INTERNAL,
+        message,
+        data: None,
+    }
+}
+
+fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
+    serde_json::from_value(v).map_err(|e| RpcError {
+        code: RpcError::INVALID_PARAMS,
+        message: e.to_string(),
+        data: None,
+    })
 }
 
 impl HuntServices {
-    pub async fn step_started(&self, scenario_id: &str, trace_id: &str, trace: &StepTrace) {
-        self.browser.step_started(scenario_id, trace_id, trace).await;
+    pub async fn scenario_started(&self, scenario: &ScenarioRun) {
+        self.snapshots.scenario_started(scenario);
+    }
+
+    pub async fn step_started(
+        &self,
+        scenario_id: &str,
+        index: usize,
+        trace_id: &str,
+        trace: &StepTrace,
+    ) {
+        self.snapshots.step_started(scenario_id, index);
+        self.browser
+            .step_started(scenario_id, trace_id, trace)
+            .await;
     }
 
     pub async fn scenario_ended(&self, scenario_id: &str) {
         self.browser.scenario_ended(scenario_id).await;
+        self.snapshots.scenario_ended(scenario_id);
+    }
+
+    /// `snapshot.match`: a serialized data Snapshot against the Baseline.
+    fn match_text(&self, p: MatchParams) -> Result<Value, RpcError> {
+        let slot = self
+            .snapshots
+            .slot(&p.scenario_id, p.name.as_deref())
+            .map_err(failure)?;
+        let equal = slot.expected.as_deref() == Some(p.value.as_str());
+        let outcome = self.snapshots.settle(&slot, &p.value, equal);
+        Ok(json!({ "outcome": outcome, "key": slot.key, "expected": slot.expected }))
+    }
+
+    /// `snapshot.inline`: a data Snapshot whose Baseline is in the Step file.
+    fn match_inline(&self, p: InlineParams) -> Result<Value, RpcError> {
+        let site = InlineSite {
+            file: p.file.into(),
+            line: p.line,
+            column: p.column,
+        };
+        let key = site.to_string();
+        let outcome = self
+            .snapshots
+            .inline(site, &p.value, p.expected.as_deref())
+            .map_err(failure)?;
+        Ok(json!({ "outcome": outcome, "key": key, "expected": p.expected }))
+    }
+
+    /// `screen.reached`: records the Screen and, when the Scenario has a
+    /// browser, its screenshot Snapshot.
+    async fn screen(&self, p: ScreenParams) -> Result<Value, RpcError> {
+        let step = self.snapshots.current_step(&p.scenario_id);
+        let label = match &p.state {
+            Some(s) => format!("{} · {s}", p.name),
+            None => p.name.clone(),
+        };
+        let mut record = ScreenRecord {
+            scenario_id: p.scenario_id.clone(),
+            step,
+            screen: p.name.clone(),
+            state: p.state.clone(),
+            screenshot: None,
+            outcome: None,
+        };
+        if !self.browser.is_open(&p.scenario_id).await {
+            self.snapshots.record_screen(record);
+            return Ok(json!({ "screen": label, "outcome": null }));
+        }
+
+        let slot = self
+            .snapshots
+            .slot(&p.scenario_id, Some(&format!("screen {label}")))
+            .map_err(failure)?;
+        let file = format!("{}.png", slug_str(&slot.key));
+        let path = self.browser.screen_path(&p.scenario_id, &file);
+        let baseline_hash = slot
+            .expected
+            .as_deref()
+            .and_then(|e| e.strip_prefix(IMAGE_PREFIX))
+            .map(String::from);
+        let baseline_image = baseline_hash
+            .as_deref()
+            .map(|h| self.snapshots.media_path(h))
+            .filter(|p| p.is_file());
+        let diff_path = path.with_extension("diff.png");
+        let compared = self
+            .browser
+            .capture_screen(
+                &p.scenario_id,
+                &path,
+                &p.mask,
+                p.full,
+                baseline_image.as_deref().map(|b| (b, diff_path.as_path())),
+            )
+            .await?;
+
+        let bytes = std::fs::read(&path)
+            .map_err(|e| failure(format!("cannot read screenshot {}: {e}", path.display())))?;
+        let hash = sha256_hex(&bytes);
+        let actual = format!("{IMAGE_PREFIX}{hash}");
+        let tolerance = self.snapshots.tolerance_percent;
+
+        let (outcome, mismatch) = match (&baseline_hash, compared) {
+            (Some(h), _) if *h == hash => (self.snapshots.settle(&slot, &actual, true), None),
+            // Within tolerance: keep the Baseline image, do not churn the file.
+            (Some(_), Some((m, pct, _))) if m || pct <= tolerance => {
+                (self.snapshots.settle(&slot, &actual, true), None)
+            }
+            (Some(_), Some((_, pct, diff))) => (
+                self.snapshots.settle(&slot, &actual, false),
+                Some((pct, diff)),
+            ),
+            // The Baseline's image is not here to compare with.
+            (Some(_), None) if self.snapshots.update != crate::snapshots::Update::All => {
+                (self.snapshots.unverified(), None)
+            }
+            _ => (self.snapshots.settle(&slot, &actual, false), None),
+        };
+        if matches!(outcome, Outcome::Written | Outcome::Updated) {
+            self.snapshots
+                .store_media(&hash, &path)
+                .map_err(|e| failure(format!("{e:#}")))?;
+        }
+        record.screenshot = Some(path.clone());
+        record.outcome = Some(outcome);
+        self.snapshots.record_screen(record);
+        Ok(json!({
+            "screen": label,
+            "key": slot.key,
+            "outcome": outcome,
+            "screenshot": path,
+            "mismatchPercent": mismatch.as_ref().map(|m| m.0),
+            "diff": mismatch.map(|m| m.1),
+        }))
     }
 }
 
 impl CoreServices for HuntServices {
-    async fn handle(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn handle(&self, method: &str, params_value: Value) -> Result<Value, RpcError> {
         if method.starts_with("browser.") {
-            return self.browser.handle(method, params).await;
+            return self.browser.handle(method, params_value).await;
         }
-        crate::host::BasicServices.handle(method, params).await
+        match method {
+            "snapshot.match" => self.match_text(params(params_value)?),
+            "snapshot.inline" => self.match_inline(params(params_value)?),
+            "screen.reached" => self.screen(params(params_value)?).await,
+            _ => {
+                crate::host::BasicServices
+                    .handle(method, params_value)
+                    .await
+            }
+        }
     }
 }

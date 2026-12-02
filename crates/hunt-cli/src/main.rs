@@ -9,6 +9,7 @@ use hunt_core::config::Config;
 use hunt_core::browser::AgentBrowser;
 use hunt_core::host::{CoreServices, StepHost};
 use hunt_core::services::HuntServices;
+use hunt_core::snapshots::{Snapshots, Update};
 use hunt_core::protocol::StepStatus;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
@@ -53,6 +54,12 @@ enum Command {
         /// Print one JSON result per Scenario instead of text.
         #[arg(long)]
         json: bool,
+        /// Accept changed Snapshots and remove obsolete ones.
+        #[arg(long, short = 'u', conflicts_with = "ci")]
+        update: bool,
+        /// Write no Snapshots: a missing one fails (for CI).
+        #[arg(long)]
+        ci: bool,
     },
 }
 
@@ -95,7 +102,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Steps { json } => {
-            let services = Arc::new(services(&config, "steps"));
+            let services = Arc::new(services(&config, "steps", Update::None));
             let host = start_host(&config, services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
@@ -109,10 +116,17 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             host.shutdown().await?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Run { tags, json } => {
+        Command::Run { tags, json, update, ci } => {
             let scenarios = selected(&config, tags.as_deref())?;
             let run_id = hunt_core::trace::random_hex(8);
-            let services = Arc::new(services(&config, &run_id));
+            let mode = if update {
+                Update::All
+            } else if ci {
+                Update::None
+            } else {
+                Update::New
+            };
+            let services = Arc::new(services(&config, &run_id, mode));
             let host = start_host(&config, services.clone()).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
             let mut outcomes = Vec::new();
@@ -126,10 +140,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 outcomes.push(outcome);
             }
             host.shutdown().await?;
-            if !json {
-                println!("\n{}", report::summary(&outcomes));
-            }
             let ok = outcomes.iter().all(|o| o.status() == StepStatus::Passed);
+            // Obsolete Snapshots are only known after a full, passing run.
+            let complete = tags.is_none() && ok;
+            let snaps = services.snapshots.finish(update && complete, complete)?;
+            let screens = services.snapshots.screens();
+            let artifacts = config.root.join(&config.artifacts).join(&run_id);
+            if !screens.is_empty() {
+                std::fs::create_dir_all(&artifacts)?;
+                std::fs::write(artifacts.join("screens.json"), serde_json::to_string_pretty(&screens)?)?;
+            }
+            if json {
+                println!("{}", serde_json::json!({ "snapshots": snaps, "screens": screens }));
+            } else {
+                println!("\n{}", report::summary(&outcomes));
+                if let Some(line) = snaps.line() {
+                    println!("{line}");
+                }
+                if !screens.is_empty() {
+                    println!("Screens: {} reached ({})", screens.len(), artifacts.join("screens.json").display());
+                }
+            }
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
     }
@@ -149,10 +180,15 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     Ok(out)
 }
 
-fn services(config: &Config, run_id: &str) -> HuntServices {
+fn services(config: &Config, run_id: &str, update: Update) -> HuntServices {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
     HuntServices {
         browser: AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
+        snapshots: Snapshots::new(
+            update,
+            config.root.join(&config.snapshots.media),
+            config.snapshots.tolerance_percent,
+        ),
     }
 }
 

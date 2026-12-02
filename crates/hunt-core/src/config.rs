@@ -9,6 +9,10 @@
 //! # step_timeout_secs = 30
 //! # artifacts = ".hunt/runs"
 //!
+//! [snapshots]                      # optional
+//! media = ".hunt/media"            # screenshot store until the hosted service
+//! tolerance_percent = 0.0          # differing pixels a screenshot may have
+//!
 //! [browser]                        # optional
 //! adapter = "agent-browser"
 //! args = ["--headed"]              # Browser Host and launch flags
@@ -41,9 +45,37 @@ pub struct Config {
     pub artifacts: PathBuf,
     #[serde(default)]
     pub browser: BrowserConfig,
+    #[serde(default)]
+    pub snapshots: SnapshotSettings,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotSettings {
+    /// Where screenshot images are stored, by hash. Until the hosted service
+    /// exists (H12) this is a local directory, ignored by git.
+    #[serde(default = "default_media")]
+    pub media: PathBuf,
+    /// Percent of pixels a screenshot may differ from its Baseline and still
+    /// match (after agent-browser's color threshold).
+    #[serde(default)]
+    pub tolerance_percent: f64,
+}
+
+impl Default for SnapshotSettings {
+    fn default() -> Self {
+        Self {
+            media: default_media(),
+            tolerance_percent: 0.0,
+        }
+    }
+}
+
+fn default_media() -> PathBuf {
+    ".hunt/media".into()
 }
 
 fn default_features() -> PathBuf {

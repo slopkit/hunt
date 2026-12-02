@@ -58,6 +58,7 @@ pub async fn run_scenario(
 ) -> Result<ScenarioOutcome> {
     let started = Instant::now();
     let trace_id = trace::new_trace_id();
+    services.scenario_started(scenario).await;
     host.request(
         "scenario.start",
         json!({
@@ -87,7 +88,7 @@ pub async fn run_scenario(
             continue;
         }
         let step_trace = trace::step(run_id, &trace_id, &scenario.id, index);
-        services.step_started(&scenario.id, &trace_id, &step_trace).await;
+        services.step_started(&scenario.id, index, &trace_id, &step_trace).await;
         let outcome = match host
             .request(
                 "step.run",

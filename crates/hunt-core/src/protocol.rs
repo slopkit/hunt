@@ -36,6 +36,7 @@ pub struct RpcError {
 }
 
 impl RpcError {
+    pub const INVALID_PARAMS: i64 = -32602;
     pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const INTERNAL: i64 = -32603;
 }

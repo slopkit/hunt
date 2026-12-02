@@ -8,6 +8,7 @@ pub mod protocol;
 pub mod report;
 pub mod runner;
 pub mod services;
+pub mod snapshots;
 pub mod suite;
 pub mod tags;
 pub mod trace;
