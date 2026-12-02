@@ -14,6 +14,13 @@ Feature: Payment provider Stubs
     When I charge a card
     Then the charge succeeds
 
+  Scenario: A Handler Stub decides by code
+    Given the payment provider decides by code
+    When I charge a card
+    Then the charge succeeds
+    When I charge a large amount
+    Then the charge is declined
+
   Scenario: Requests without this Scenario's baggage are not stubbed
     Given the payment provider accepts cards
     When I charge a card without trace context

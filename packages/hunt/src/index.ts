@@ -27,7 +27,16 @@ export { Serializer, hideKeys, serialize } from "./snapshot.js";
 export type { Expectation, ScreenOptions, ScreenResult, SerializerDefinition, SnapshotOutcome } from "./snapshot.js";
 export type { Clock, ClockDriverDefinition, Offset } from "./clock.js";
 
-export type { PathMatch, StubCall, StubCallFilter, StubResponse, StubRule } from "./stubs.js";
+export type {
+  PathMatch,
+  StubCall,
+  StubCallFilter,
+  StubHandler,
+  StubRespond,
+  StubResponse,
+  StubRule,
+  StubWithHandler,
+} from "./stubs.js";
 
 export const PROTOCOL_VERSION = "0.1";
 
@@ -75,7 +84,8 @@ export interface Context {
   /**
    * Registers a Stub for this Scenario: a Decoy Rule that only answers
    * requests carrying this Scenario run's baggage. Removed when the Scenario
-   * ends. Returns the Decoy Rule id.
+   * ends. Returns the Decoy Rule id. Give `respond` for a fixed answer or `handler`
+   * (a module path) for one computed by code.
    */
   stub(rule: StubRule): Promise<string>;
   /** Calls Decoy intercepted for this Scenario run, oldest first. */

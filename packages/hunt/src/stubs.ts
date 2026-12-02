@@ -6,9 +6,15 @@
  * Scenarios running in parallel against one Environment do not see each
  * other's Stubs. The Step Host deletes a Scenario's Rules when it ends.
  *
+ * A Stub answers with a fixed `respond` or with a Handler: a Workers-style module
+ * (`export default { fetch(request, env) }`) that Decoy runs in its Rule Host or in
+ * Embedded Mode (see Decoy's docs/rule-host-protocol.md).
+ *
  * Decoy's control API is found through `DECOY_URL`
  * (default `http://127.0.0.1:7411`).
  */
+
+import { resolve } from "node:path";
 
 export type PathMatch = { exact: string } | { prefix: string } | { glob: string };
 
@@ -21,7 +27,17 @@ export interface StubResponse {
   delay_ms?: number;
 }
 
-export interface StubRule {
+/** A Decoy Handler: code that computes the response. */
+export interface StubHandler {
+  /** Path of the Handler module. Relative paths are resolved from Hunt's working directory. */
+  module: string;
+  /** JSON passed to the Handler as `env`. */
+  env?: Record<string, unknown>;
+  /** `host` runs it in the Rule Host (npm imports work), `embedded` inside Decoy. */
+  mode?: "host" | "embedded";
+}
+
+interface StubRuleBase {
   /** The third-party host, e.g. `api.stripe.com`. Registered with Decoy if needed. */
   host: string;
   method?: string | string[];
@@ -30,8 +46,21 @@ export interface StubRule {
   headers?: { name: string; equals?: string; contains?: string }[];
   /** Higher wins; among equals the newest Rule wins. */
   priority?: number;
-  respond: StubResponse;
 }
+
+/** A Stub with a fixed answer. */
+export interface StubRespond extends StubRuleBase {
+  respond: StubResponse;
+  handler?: never;
+}
+
+/** A Stub whose answer comes from code. A string is the Handler's module path. */
+export interface StubWithHandler extends StubRuleBase {
+  handler: string | StubHandler;
+  respond?: never;
+}
+
+export type StubRule = StubRespond | StubWithHandler;
 
 export interface StubCall {
   id: string;
@@ -102,10 +131,17 @@ export async function ensureHost(host: string): Promise<void> {
   knownHosts.add(host);
 }
 
+/** The Decoy Rule `handler` value: the module path is made absolute so Decoy finds it. */
+export function handlerSpec(handler: string | StubHandler): StubHandler {
+  const spec = typeof handler === "string" ? { module: handler } : handler;
+  return { ...spec, module: resolve(spec.module) };
+}
+
 export async function addStub(rule: StubRule, runId: string, traceId: string): Promise<string> {
   await ensureHost(rule.host);
   const created = await decoy("POST", "/rules", {
     ...rule,
+    ...(rule.handler !== undefined ? { handler: handlerSpec(rule.handler) } : {}),
     label: stubLabel(runId, traceId),
     headers: [...(rule.headers ?? []), { name: "baggage", contains: scopeEntry(traceId) }],
   });
