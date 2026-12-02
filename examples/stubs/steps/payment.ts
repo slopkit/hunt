@@ -26,6 +26,15 @@ Given("the payment provider accepts cards", async (ctx) => {
   });
 });
 
+Given("the payment provider decides by code", async (ctx) => {
+  await ctx.stub({
+    host: "api.stripe.com",
+    method: "POST",
+    path: { exact: "/v1/charges" },
+    handler: { module: "handlers/charge.ts", env: { limit: 5000 }, mode: "embedded" },
+  });
+});
+
 async function send(ctx: Context, res: Response) {
   charge(ctx).status = res.status;
   charge(ctx).body = await res.json().catch(() => null);
@@ -33,6 +42,10 @@ async function send(ctx: Context, res: Response) {
 
 When("I charge a card", async (ctx) => {
   await send(ctx, await ctx.fetch(CHARGES, { method: "POST", body: "amount=1900" }));
+});
+
+When("I charge a large amount", async (ctx) => {
+  await send(ctx, await ctx.fetch(CHARGES, { method: "POST", body: "amount=7000" }));
 });
 
 When("I charge a card without trace context", async (ctx) => {
