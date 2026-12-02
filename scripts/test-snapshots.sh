@@ -9,6 +9,10 @@ cd "$root"
 cargo build -q
 ex=examples/snapshots
 snap=$ex/features/__snapshots__/account.feature.snap
+steps=$ex/steps/account.ts
+# Inline Snapshots are written into the Step file: put it back afterwards.
+cp "$steps" "$steps.orig"
+trap 'mv "$steps.orig" "$steps"' EXIT
 rm -rf "$ex/features/__snapshots__"
 hunt() { ./target/debug/hunt -C "$ex" run "$@"; }
 expect() { # expect <exit code> <grep pattern> -- args
@@ -20,11 +24,14 @@ expect() { # expect <exit code> <grep pattern> -- args
   echo "ok: hunt run $* → $pattern"
 }
 expect 1 "not in the Baseline" -- --ci
-expect 0 "Snapshots: 2 written" --
+expect 0 "Snapshots: 3 written" --
 grep -q '"id": "\[hidden\]"' "$snap"
-expect 0 "Snapshots: 2 matched" --
+grep -q '^      "plan": "trial",$' "$steps"
+expect 0 "Snapshots: 3 matched" --
 SNAPSHOT_PLAN=paid expect 1 '+   "plan": "paid"' --
-SNAPSHOT_PLAN=paid expect 0 "Snapshots: 2 updated" -- -u
-SNAPSHOT_PLAN=paid expect 0 "Snapshots: 2 matched" -- --ci
+SNAPSHOT_PLAN=paid expect 0 "Snapshots: 3 updated" -- -u
+grep -q '^      "plan": "paid",$' "$steps"
+SNAPSHOT_PLAN=paid expect 0 "Snapshots: 3 matched" -- --ci
 grep -q "Screens: 1 reached" <<<"$out"
 cat "$snap"
+sed -n '/inline Snapshot",/,$p' "$steps"

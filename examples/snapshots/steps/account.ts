@@ -23,3 +23,10 @@ Then("the Account's plan matches the Snapshot {string}", (ctx, name: string) =>
 Then("the Scenario reached the {string} Screen in state {string}", (ctx, screen: string, state: string) =>
   ctx.screen(screen, state),
 );
+
+// Inline: Hunt writes the Snapshot into this call the first time (and with -u).
+// `await` it: Bun loses track of where a returned (tail) call came from.
+Then("the Account's plan and limits match the inline Snapshot", async (ctx) => {
+  const { plan, limits } = ctx.state.account as { plan: string; limits: object };
+  await ctx.expect({ plan, limits }).toMatchInlineSnapshot();
+});

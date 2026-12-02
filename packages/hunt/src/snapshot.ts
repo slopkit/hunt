@@ -116,6 +116,38 @@ export interface ScreenResult {
 export interface Expectation {
   /** Compares the serialized value with the Baseline (written on first run). */
   toMatchSnapshot(name?: string): Promise<void>;
+  /**
+   * Compares the serialized value with the template literal passed in, which
+   * Hunt writes into the Step file the first time (and with `-u`). The value
+   * must be the same in every Scenario that runs this Step. `await` it rather
+   * than returning it: Bun drops a tail call's caller from the stack.
+   */
+  toMatchInlineSnapshot(snapshot?: string): Promise<void>;
+}
+
+/** This package's directory (dist, or src through source maps), to skip its frames. */
+const OWN_DIR = new URL("..", import.meta.url).pathname;
+
+/** Where `toMatchInlineSnapshot` was called from: file, line and column. */
+export function callSite(stack: string, ownDir = OWN_DIR) {
+  for (const line of stack.split("\n").slice(1)) {
+    const m = /(?:\(|at )((?:file:\/\/)?\/[^()]*?):(\d+):(\d+)\)?\s*$/.exec(line.trim());
+    if (!m) continue;
+    const file = m[1].startsWith("file://") ? decodeURIComponent(new URL(m[1]).pathname) : m[1];
+    if (file.startsWith(ownDir)) continue;
+    return { file, line: Number(m[2]), column: Number(m[3]) };
+  }
+  return null;
+}
+
+/** Jest's inline formatting: drops the first and last line breaks and the common indent. */
+export function dedent(text: string): string {
+  if (!text.startsWith("\n")) return text;
+  const lines = text.slice(1).replace(/\n[ \t]*$/, "").split("\n");
+  const indent = Math.min(
+    ...lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length),
+  );
+  return lines.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n");
 }
 
 type Call = <T>(method: string, params?: unknown) => Promise<T>;
@@ -136,6 +168,31 @@ export function makeExpect(call: Call) {
         `Snapshot "${r.key}" does not match (- Baseline, + this run; accept with hunt run -u):\n` +
           diffLines(r.expected, text),
       );
+    },
+    // Not async: the call site must be read before the first await.
+    toMatchInlineSnapshot(snapshot?: string) {
+      const stack = new Error().stack ?? "";
+      const site = callSite(stack);
+      const text = serialize(value);
+      const expected = snapshot === undefined ? null : dedent(snapshot);
+      if (!site) return Promise.reject(new Error(
+            "cannot tell where toMatchInlineSnapshot was called from. Bun drops the caller " +
+              "of a tail call: write `await ctx.expect(...).toMatchInlineSnapshot()`, " +
+              "not `return ...`",
+          ));
+      return call<{ outcome: SnapshotOutcome; key: string; expected: string | null }>(
+        "snapshot.inline",
+        { ...site, value: text, expected },
+      ).then((r) => {
+        if (r.outcome !== "mismatch") return;
+        if (r.expected === null) {
+          throw new Error(`Inline Snapshot at ${r.key} is empty (--ci writes none)`);
+        }
+        throw new Error(
+          `Inline Snapshot at ${r.key} does not match (- Baseline, + this run; accept with hunt run -u):\n` +
+            diffLines(r.expected, text),
+        );
+      });
     },
   });
 }

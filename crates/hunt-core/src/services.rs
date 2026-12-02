@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::browser::{AgentBrowser, slug_str};
 use crate::host::CoreServices;
 use crate::protocol::RpcError;
-use crate::snapshots::{IMAGE_PREFIX, Outcome, ScreenRecord, Snapshots, sha256_hex};
+use crate::snapshots::{IMAGE_PREFIX, InlineSite, Outcome, ScreenRecord, Snapshots, sha256_hex};
 use crate::suite::ScenarioRun;
 use crate::trace::StepTrace;
 
@@ -21,6 +21,15 @@ struct MatchParams {
     scenario_id: String,
     name: Option<String>,
     value: String,
+}
+
+#[derive(Deserialize)]
+struct InlineParams {
+    file: String,
+    line: usize,
+    column: usize,
+    value: String,
+    expected: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +73,9 @@ impl HuntServices {
         trace: &StepTrace,
     ) {
         self.snapshots.step_started(scenario_id, index);
-        self.browser.step_started(scenario_id, trace_id, trace).await;
+        self.browser
+            .step_started(scenario_id, trace_id, trace)
+            .await;
     }
 
     pub async fn scenario_ended(&self, scenario_id: &str) {
@@ -81,6 +92,21 @@ impl HuntServices {
         let equal = slot.expected.as_deref() == Some(p.value.as_str());
         let outcome = self.snapshots.settle(&slot, &p.value, equal);
         Ok(json!({ "outcome": outcome, "key": slot.key, "expected": slot.expected }))
+    }
+
+    /// `snapshot.inline`: a data Snapshot whose Baseline is in the Step file.
+    fn match_inline(&self, p: InlineParams) -> Result<Value, RpcError> {
+        let site = InlineSite {
+            file: p.file.into(),
+            line: p.line,
+            column: p.column,
+        };
+        let key = site.to_string();
+        let outcome = self
+            .snapshots
+            .inline(site, &p.value, p.expected.as_deref())
+            .map_err(failure)?;
+        Ok(json!({ "outcome": outcome, "key": key, "expected": p.expected }))
     }
 
     /// `screen.reached`: records the Screen and, when the Scenario has a
@@ -143,9 +169,10 @@ impl HuntServices {
             (Some(_), Some((m, pct, _))) if m || pct <= tolerance => {
                 (self.snapshots.settle(&slot, &actual, true), None)
             }
-            (Some(_), Some((_, pct, diff))) => {
-                (self.snapshots.settle(&slot, &actual, false), Some((pct, diff)))
-            }
+            (Some(_), Some((_, pct, diff))) => (
+                self.snapshots.settle(&slot, &actual, false),
+                Some((pct, diff)),
+            ),
             // The Baseline's image is not here to compare with.
             (Some(_), None) if self.snapshots.update != crate::snapshots::Update::All => {
                 (self.snapshots.unverified(), None)
@@ -178,8 +205,13 @@ impl CoreServices for HuntServices {
         }
         match method {
             "snapshot.match" => self.match_text(params(params_value)?),
+            "snapshot.inline" => self.match_inline(params(params_value)?),
             "screen.reached" => self.screen(params(params_value)?).await,
-            _ => crate::host::BasicServices.handle(method, params_value).await,
+            _ => {
+                crate::host::BasicServices
+                    .handle(method, params_value)
+                    .await
+            }
         }
     }
 }

@@ -13,6 +13,19 @@ Then("the charge request is right", async (ctx) => {
 
 A value is serialized to stable text (object keys sorted, two-space indents, top-level strings as they are) and compared with `__snapshots__/<feature file>.snap` next to the `.feature` file. The file uses Jest's format, keyed by `<Scenario name> › <Snapshot name>`. Two Scenarios (or Outline rows) with the same name cannot share a Snapshot: give them different names.
 
+### Inline Snapshots
+
+```ts
+Then("the plan is right", async (ctx) => {
+  await ctx.expect({ plan, limits }).toMatchInlineSnapshot();
+});
+```
+
+The first run writes the serialized value into the call, as a template literal indented under it (one-line values stay on one line). After that it is compared like any Snapshot, and `-u` rewrites it. Hunt finds the call from the stack trace, so the Step file must be the source file the runtime reports (node, bun and deno all do for `.ts`).
+
+- `await` the call. Bun drops a tail call's caller from the stack, so `return ctx.expect(...).toMatchInlineSnapshot()` cannot be found there.
+- One call site holds one value. Every Scenario that runs the Step must produce the same value, or the run fails; use `toMatchSnapshot` for values that differ per Scenario.
+
 ### Serializers
 
 ```ts
@@ -54,4 +67,4 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
 
 After a full, passing run (no `--tags`), Snapshots no Scenario used are reported as obsolete; `-u` removes them. The run ends with a line like `Snapshots: 5 matched, 1 written`.
 
-Not yet: inline Snapshots and the Run Overview image (H5 and H12 in the stack plan).
+Not yet: the Run Overview image (H12 in the stack plan).

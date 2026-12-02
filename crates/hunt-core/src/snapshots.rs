@@ -74,7 +74,10 @@ impl Summary {
             (self.written, "written"),
             (self.updated, "updated"),
             (self.failed, "failed"),
-            (self.unverified, "unverified (Baseline image not in the media store)"),
+            (
+                self.unverified,
+                "unverified (Baseline image not in the media store)",
+            ),
             (self.obsolete, "obsolete (run with -u to remove)"),
             (self.removed, "removed"),
         ]
@@ -116,7 +119,24 @@ struct State {
     /// Which Scenario owns each key, to catch two Scenarios with one name.
     owners: HashMap<(PathBuf, String), String>,
     screens: Vec<ScreenRecord>,
+    /// Inline Snapshots seen in this run, by call site: value and outcome.
+    inline: HashMap<InlineSite, (String, Outcome)>,
     summary: Summary,
+}
+
+/// Where a `toMatchInlineSnapshot` call is: file, line and column (1-based,
+/// as a JavaScript stack trace reports them).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InlineSite {
+    pub file: PathBuf,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl std::fmt::Display for InlineSite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.file.display(), self.line, self.column)
+    }
 }
 
 pub struct Snapshots {
@@ -140,7 +160,10 @@ pub fn snap_path(feature: &Path) -> PathBuf {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl Snapshots {
@@ -247,6 +270,39 @@ impl Snapshots {
         outcome
     }
 
+    /// Settles an inline Snapshot. `expected` is the literal in the source
+    /// (dedented), `None` when the call has no argument yet. One call site
+    /// must get one value per run, since its source holds only one.
+    pub fn inline(
+        &self,
+        site: InlineSite,
+        actual: &str,
+        expected: Option<&str>,
+    ) -> Result<Outcome, String> {
+        let mut st = self.state.lock().unwrap();
+        if let Some((seen, outcome)) = st.inline.get(&site) {
+            if seen != actual {
+                return Err(format!(
+                    "Inline Snapshot at {site} got two different values in this run; \
+                     use toMatchSnapshot for a value that differs per Scenario"
+                ));
+            }
+            let outcome = *outcome;
+            self.count(&mut st.summary, outcome);
+            return Ok(outcome);
+        }
+        let outcome = match (expected, self.update) {
+            (Some(e), _) if e == actual => Outcome::Matched,
+            (None, Update::None) => Outcome::Mismatch,
+            (None, _) => Outcome::Written,
+            (Some(_), Update::All) => Outcome::Updated,
+            (Some(_), _) => Outcome::Mismatch,
+        };
+        st.inline.insert(site, (actual.to_string(), outcome));
+        self.count(&mut st.summary, outcome);
+        Ok(outcome)
+    }
+
     pub fn unverified(&self) -> Outcome {
         let mut st = self.state.lock().unwrap();
         self.count(&mut st.summary, Outcome::Unverified);
@@ -283,8 +339,9 @@ impl Snapshots {
             .with_context(|| format!("cannot create {}", self.media.display()))?;
         let dest = self.media_path(hash);
         if !dest.exists() {
-            std::fs::copy(image, &dest)
-                .with_context(|| format!("cannot copy {} to {}", image.display(), dest.display()))?;
+            std::fs::copy(image, &dest).with_context(|| {
+                format!("cannot copy {} to {}", image.display(), dest.display())
+            })?;
         }
         Ok(dest)
     }
@@ -319,13 +376,109 @@ impl Snapshots {
                 save(path, &file.entries)?;
             }
         }
+        let mut edits: BTreeMap<&Path, Vec<(usize, usize, &str)>> = BTreeMap::new();
+        for (site, (value, outcome)) in &st.inline {
+            if matches!(outcome, Outcome::Written | Outcome::Updated) {
+                edits.entry(site.file.as_path()).or_default().push((
+                    site.line,
+                    site.column,
+                    value.as_str(),
+                ));
+            }
+        }
+        for (path, edits) in edits {
+            let source = std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            let out = write_inline(&source, &edits).with_context(|| {
+                format!("cannot write inline Snapshots into {}", path.display())
+            })?;
+            std::fs::write(path, out)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+        }
         Ok(st.summary.clone())
     }
 }
 
+const INLINE_CALL: &str = "toMatchInlineSnapshot";
+
+/// Writes values into `toMatchInlineSnapshot(...)` calls. Each edit is the
+/// line and column of the call's name, as a stack trace reports it.
+pub fn write_inline(source: &str, edits: &[(usize, usize, &str)]) -> Result<String> {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut spans = Vec::new();
+    for &(line, column, value) in edits {
+        let start = *line_starts
+            .get(line.wrapping_sub(1))
+            .with_context(|| format!("line {line} is past the end"))?;
+        let line_text = &source[start..];
+        let line_text = &line_text[..line_text.find('\n').unwrap_or(line_text.len())];
+        let at = start
+            + line_text
+                .char_indices()
+                .nth(column.saturating_sub(1))
+                .map(|(i, _)| i)
+                .unwrap_or(line_text.len());
+        let name = source[at..]
+            .find(INLINE_CALL)
+            .or_else(|| source[start..].find(INLINE_CALL).map(|i| i + start - at))
+            .map(|i| at + i)
+            .with_context(|| format!("no {INLINE_CALL} call at {line}:{column}"))?;
+        let mut pos = name + INLINE_CALL.len();
+        pos += source[pos..].len() - source[pos..].trim_start().len();
+        if !source[pos..].starts_with('(') {
+            anyhow::bail!("{INLINE_CALL} at {line}:{column} is not called");
+        }
+        pos += 1;
+        pos += source[pos..].len() - source[pos..].trim_start().len();
+        let end = if source[pos..].starts_with('`') {
+            let (_, rest) = read_backtick(&source[pos + 1..])
+                .with_context(|| format!("unterminated template literal at {line}:{column}"))?;
+            source.len() - rest.len()
+        } else if source[pos..].starts_with(')') {
+            pos
+        } else {
+            anyhow::bail!("{INLINE_CALL} at {line}:{column} must take a template literal");
+        };
+        let call_line = source[..name].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let indent: String = source[call_line..]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        spans.push((pos, end, inline_literal(value, &indent)));
+    }
+    spans.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = source.to_string();
+    for (start, end, text) in spans {
+        out.replace_range(start..end, &text);
+    }
+    Ok(out)
+}
+
+/// A one-line value stays on one line; others go below the call, indented.
+fn inline_literal(value: &str, indent: &str) -> String {
+    if !value.contains('\n') {
+        return format!("`{}`", escape(value));
+    }
+    let body: Vec<String> = escape(value)
+        .lines()
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{indent}  {l}")
+            }
+        })
+        .collect();
+    format!("`\n{}\n{indent}`", body.join("\n"))
+}
+
 fn load(path: &Path) -> Result<SnapFile> {
     let entries = match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text).with_context(|| format!("invalid Snapshot file {}", path.display()))?,
+        Ok(text) => {
+            parse(&text).with_context(|| format!("invalid Snapshot file {}", path.display()))?
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
@@ -338,25 +491,33 @@ fn load(path: &Path) -> Result<SnapFile> {
 fn save(path: &Path, entries: &BTreeMap<String, String>) -> Result<()> {
     if entries.is_empty() {
         if path.exists() {
-            std::fs::remove_file(path).with_context(|| format!("cannot remove {}", path.display()))?;
+            std::fs::remove_file(path)
+                .with_context(|| format!("cannot remove {}", path.display()))?;
         }
         return Ok(());
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }
-    std::fs::write(path, render(entries)).with_context(|| format!("cannot write {}", path.display()))
+    std::fs::write(path, render(entries))
+        .with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Jest's backtick-string escaping: `\`, `` ` `` and `${`.
 fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${")
+    s.replace('\\', "\\\\")
+        .replace('`', "\\`")
+        .replace("${", "\\${")
 }
 
 pub fn render(entries: &BTreeMap<String, String>) -> String {
     let mut out = String::from(HEADER);
     for (key, value) in entries {
-        out.push_str(&format!("\nexports[`{}`] = `\n{}\n`;\n", escape(key), escape(value)));
+        out.push_str(&format!(
+            "\nexports[`{}`] = `\n{}\n`;\n",
+            escape(key),
+            escape(value)
+        ));
     }
     out
 }
@@ -444,8 +605,44 @@ mod tests {
         assert_eq!(run(Update::All, "v2"), Outcome::Updated);
         assert_eq!(run(Update::None, "v2"), Outcome::Matched);
         let text = std::fs::read_to_string(dir.join("__snapshots__/a.feature.snap")).unwrap();
-        assert!(text.contains("exports[`Sign up › account`] = `\nv2\n`;"), "{text}");
+        assert!(
+            text.contains("exports[`Sign up › account`] = `\nv2\n`;"),
+            "{text}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn writes_inline_snapshots_into_the_source() {
+        let src = "Then(\"x\", (ctx) =>\n  ctx.expect(a).toMatchInlineSnapshot());\n\
+                   ctx.expect(b)\n    .toMatchInlineSnapshot(`old`);\n";
+        let out = write_inline(src, &[(2, 17, "one"), (4, 6, "{\n  \"a\": `1`,\n}")]).unwrap();
+        assert_eq!(
+            out,
+            "Then(\"x\", (ctx) =>\n  ctx.expect(a).toMatchInlineSnapshot(`one`));\n\
+             ctx.expect(b)\n    .toMatchInlineSnapshot(`\n      {\n        \"a\": \\`1\\`,\n      }\n    `);\n"
+        );
+    }
+
+    #[test]
+    fn one_inline_site_takes_one_value_per_run() {
+        let s = Snapshots::new(Update::New, "/nonexistent/media".into(), 0.0);
+        let site = InlineSite {
+            file: "/x.ts".into(),
+            line: 1,
+            column: 1,
+        };
+        assert_eq!(s.inline(site.clone(), "a", None), Ok(Outcome::Written));
+        assert_eq!(s.inline(site.clone(), "a", None), Ok(Outcome::Written));
+        assert!(s.inline(site.clone(), "b", None).is_err());
+        let s = Snapshots::new(Update::New, "/nonexistent/media".into(), 0.0);
+        assert_eq!(s.inline(site.clone(), "a", Some("a")), Ok(Outcome::Matched));
+        assert_eq!(
+            s.inline(site, "b", Some("a"))
+                .unwrap_err()
+                .contains("two different"),
+            true
+        );
     }
 
     #[test]
