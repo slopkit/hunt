@@ -1,0 +1,7 @@
+features = "features"
+steps = ["steps/**/*.ts"]
+runtime = ["node"]
+
+# The URL is in the environment, so the password stays out of git.
+[data_sources.app]
+url_env = "HUNT_EXAMPLE_DB"

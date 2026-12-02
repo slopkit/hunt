@@ -74,6 +74,12 @@ _Avoid_: time backend, clock plugin
 A stand-in for a third-party service (payments, email, SMS, OAuth) in a Controlled Environment. A Scenario's Given Steps register it as Decoy rules that apply to that Scenario only.
 _Avoid_: mock, fake, double, simulator
 
+### Data
+
+**Data Source**:
+A read-only connection to a product's database that Steps query to check what a flow left behind. It works on any Environment, so it can never change data: Hunt refuses a role that has write privileges and only runs queries.
+_Avoid_: database fixture, seed, test database
+
 ### Code mapping
 
 **Mapping Run**:

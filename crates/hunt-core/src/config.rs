@@ -14,6 +14,10 @@
 //! media = ".hunt/media"            # screenshot store until the hosted service
 //! tolerance_percent = 0.0          # differing pixels a screenshot may have
 //!
+//! [data_sources.app]               # optional: read-only Postgres for Steps (ctx.db)
+//! url_env = "APP_DATABASE_URL"     # or `url = "postgres://readonly@host/db"`
+//! # statement_timeout_secs = 10    # max_rows = 1000    tls_ca_file = "ca.pem"
+//!
 //! [browser]                        # optional
 //! adapter = "agent-browser"
 //! args = ["--headed"]              # Browser Host and launch flags
@@ -51,6 +55,9 @@ pub struct Config {
     pub browser: BrowserConfig,
     #[serde(default)]
     pub snapshots: SnapshotSettings,
+    /// Read-only databases Steps can query, by name.
+    #[serde(default)]
+    pub data_sources: std::collections::BTreeMap<String, crate::datasource::DataSourceConfig>,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,

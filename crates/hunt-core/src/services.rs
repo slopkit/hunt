@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browser::{AgentBrowser, slug_str};
+use crate::datasource::DataSources;
 use crate::host::CoreServices;
 use crate::protocol::RpcError;
 use crate::runner::LogLine;
@@ -17,6 +18,7 @@ use crate::trace::StepTrace;
 pub struct HuntServices {
     pub browser: AgentBrowser,
     pub snapshots: Snapshots,
+    pub data: DataSources,
     /// `ctx.log` lines by Scenario, printed with the Scenario's result so
     /// parallel Scenarios do not interleave.
     logs: Mutex<HashMap<String, Vec<LogLine>>>,
@@ -68,10 +70,11 @@ fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
 }
 
 impl HuntServices {
-    pub fn new(browser: AgentBrowser, snapshots: Snapshots) -> Self {
+    pub fn new(browser: AgentBrowser, snapshots: Snapshots, data: DataSources) -> Self {
         Self {
             browser,
             snapshots,
+            data,
             logs: Mutex::default(),
         }
     }
@@ -239,6 +242,7 @@ impl CoreServices for HuntServices {
             return self.browser.handle(method, params_value).await;
         }
         match method {
+            "db.query" => self.data.handle(params_value).await,
             "log" if self.log(&params_value) => Ok(Value::Null),
             "snapshot.match" => self.match_text(params(params_value)?),
             "snapshot.inline" => self.match_inline(params(params_value)?),

@@ -16,6 +16,7 @@ use hunt_core::snapshots::{Snapshots, Update};
 use hunt_core::protocol::StepStatus;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
+use hunt_core::datasource::DataSources;
 use hunt_core::explore;
 use hunt_core::messages::MessageWriter;
 use hunt_core::runner::{RunOptions, ScenarioOutcome};
@@ -59,6 +60,11 @@ enum Command {
     Steps {
         #[arg(long)]
         json: bool,
+    },
+    /// Check the Data Sources in hunt.toml: connect and verify the role cannot write.
+    Db {
+        /// Only this Data Source.
+        name: Option<String>,
     },
     /// Run Steps once, without a .feature file: an Exploration. Nothing is
     /// recorded in the Baseline. Steps are arguments ("When I sign up as \"Ada\""),
@@ -142,7 +148,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Steps { json } => {
-            let services = Arc::new(services(&config, "steps", Update::None));
+            let services = Arc::new(services(&config, "steps", Update::None)?);
             let host = start_host(&config, services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
@@ -155,6 +161,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             host.shutdown().await?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Db { name } => {
+            let sources = DataSources::new(&config.data_sources)?;
+            let names = match name {
+                Some(n) => vec![n],
+                None => sources.names(),
+            };
+            if names.is_empty() {
+                bail!("no [data_sources.<name>] in hunt.toml");
+            }
+            let mut ok = true;
+            for n in names {
+                match sources.get(Some(&n)).map_err(|e| anyhow::anyhow!(e.message))?.check().await {
+                    Ok(()) => println!("✓ {n}: connected, the role cannot write"),
+                    Err(e) => {
+                        ok = false;
+                        println!("✗ {e:#}");
+                    }
+                }
+            }
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         Command::Explore { steps, name, save, json } => {
             let input = if steps.is_empty() || steps == ["-"] {
@@ -172,7 +199,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             let run_id = hunt_core::trace::random_hex(8);
-            let services = Arc::new(services(&config, &run_id, Update::Explore));
+            let services = Arc::new(services(&config, &run_id, Update::Explore)?);
             let host = start_host(&config, services.clone()).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
             let options = RunOptions { capture_values: true };
@@ -214,7 +241,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 Update::New
             };
-            let services = Arc::new(services(&config, &run_id, mode));
+            let services = Arc::new(services(&config, &run_id, mode)?);
             let workers = workers.unwrap_or(config.workers);
             if workers == 0 {
                 bail!("workers must be at least 1");
@@ -336,16 +363,17 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     Ok(out)
 }
 
-fn services(config: &Config, run_id: &str, update: Update) -> HuntServices {
+fn services(config: &Config, run_id: &str, update: Update) -> Result<HuntServices> {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
-    HuntServices::new(
+    Ok(HuntServices::new(
         AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
         Snapshots::new(
             update,
             config.root.join(&config.snapshots.media),
             config.snapshots.tolerance_percent,
         ),
-    )
+        DataSources::new(&config.data_sources)?,
+    ))
 }
 
 /// Starts `n` Step Hosts at once; each is its own process with its own state.
