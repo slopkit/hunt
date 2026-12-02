@@ -14,7 +14,7 @@ Both sides send requests. The core does not wait for one exchange to finish befo
 |---|---|---|
 | `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location }] }` |
 | `scenario.start` | `{ id, feature, name, tags, runId, traceId }` | `null`. Runs `Before` hooks. |
-| `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace }` | `{ status, durationMs, error?: { message, stack }, candidates? }` |
+| `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace, captureValue? }` | `{ status, durationMs, error?: { message, stack }, candidates?, definition?, arguments?, value? }` |
 | `scenario.end` | `{ id }` | `null`. Runs `After` hooks. |
 | `shutdown` | `null` | `null`, then the host exits. |
 
@@ -37,3 +37,5 @@ Browser, Snapshot, Stub and Clock Shift services are added here as Hunt grows. E
 ## Versioning
 
 `PROTOCOL_VERSION` is `major.minor`. The core and the host refuse to talk when the major versions differ. Minor versions only add methods or optional fields.
+
+`step.run` also reports which definition matched and what it captured, for Cucumber Messages: `definition` is the index into the `initialize` result's `definitions`, and `arguments` is a list of `{ group: { start, value, children }, parameterTypeName }` (as in Cucumber Messages' `StepMatchArgument`). Each `initialize` definition has `regex: true` when its pattern is a regular expression. With `captureValue: true` (Explorations) the Step's return value comes back as `value`, as JSON.

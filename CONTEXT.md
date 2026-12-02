@@ -20,7 +20,15 @@ _Avoid_: action, keyword, command
 
 **Step Host**:
 The process, running in whatever JavaScript runtime the product team chooses, where a product's Step definitions run on Hunt's behalf.
-_Avoid_: worker, step runner, plugin process
+_Avoid_: step runner, plugin process
+
+**Worker**:
+One of the parallel lanes of a run. Each Worker has its own Step Host and runs one Scenario at a time.
+_Avoid_: thread, runner, agent
+
+**Controlled Scenario**:
+A Scenario tagged `@controlled` because it holds the whole Environment, for example by shifting the clock. It runs alone: no other Scenario runs while it does.
+_Avoid_: exclusive Scenario, serial Scenario
 
 ### Browser
 

@@ -7,6 +7,7 @@
 //! runtime = ["node"]               # or ["bun"], ["deno", "run", "-A"]
 //! # host = "node_modules/@slopkit/hunt/dist/host.js"   # default
 //! # step_timeout_secs = 30
+//! # workers = 1                     # Step Hosts running Scenarios in parallel
 //! # artifacts = ".hunt/runs"
 //!
 //! [snapshots]                      # optional
@@ -40,6 +41,9 @@ pub struct Config {
     pub host: PathBuf,
     #[serde(default = "default_step_timeout")]
     pub step_timeout_secs: u64,
+    /// Step Hosts that run Scenarios in parallel (`hunt run --workers`).
+    #[serde(default = "default_workers")]
+    pub workers: usize,
     /// Where screenshots and other run artifacts go.
     #[serde(default = "default_artifacts")]
     pub artifacts: PathBuf,
@@ -92,6 +96,9 @@ fn default_host() -> PathBuf {
 }
 fn default_artifacts() -> PathBuf {
     ".hunt/runs".into()
+}
+fn default_workers() -> usize {
+    1
 }
 fn default_step_timeout() -> u64 {
     30

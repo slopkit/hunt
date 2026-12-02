@@ -29,6 +29,9 @@ pub struct ScenarioRun {
     /// Feature, Rule, Scenario and Examples tags, without the leading `@`.
     pub tags: Vec<String>,
     pub line: usize,
+    /// Line of the Scenario (or Scenario Outline) keyword: `line`, except for
+    /// an Outline row, where `line` is the Examples row.
+    pub scenario_line: usize,
     pub steps: Vec<StepRun>,
 }
 
@@ -119,6 +122,7 @@ fn compile(path: &Path, feature: &Feature) -> FeatureFile {
                 name: scenario.name.clone(),
                 tags,
                 line: scenario.position.line,
+                scenario_line: scenario.position.line,
                 steps: prefix
                     .iter()
                     .copied()
@@ -144,6 +148,7 @@ fn compile(path: &Path, feature: &Feature) -> FeatureFile {
                     name: substitute(&scenario.name, &values),
                     tags: row_tags,
                     line,
+                    scenario_line: scenario.position.line,
                     steps: prefix
                         .iter()
                         .copied()

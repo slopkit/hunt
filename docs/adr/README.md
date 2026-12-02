@@ -10,5 +10,6 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-01](./2026-12-01-stubs-are-decoy-rules-adr.md) | Stubs are Decoy rules scoped by baggage |
 | [2026-12-01](./2026-12-01-mapping-runs-from-stalker-adr.md) | Step-to-code mapping from Mapping Runs using Stalker data |
 | [2026-12-01](./2026-12-01-jest-style-snapshots-adr.md) | Jest-style Snapshots; MR approval accepts changes |
+| [2026-12-02](./2026-12-02-workers-and-cucumber-messages-adr.md) | Workers with their own Step Hosts; Controlled Scenarios run alone; Cucumber Messages |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.

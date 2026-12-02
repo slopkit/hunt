@@ -1,11 +1,15 @@
 //! The core services a Step Host can call during a run.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::browser::{AgentBrowser, slug_str};
 use crate::host::CoreServices;
 use crate::protocol::RpcError;
+use crate::runner::LogLine;
 use crate::snapshots::{IMAGE_PREFIX, InlineSite, Outcome, ScreenRecord, Snapshots, sha256_hex};
 use crate::suite::ScenarioRun;
 use crate::trace::StepTrace;
@@ -13,6 +17,9 @@ use crate::trace::StepTrace;
 pub struct HuntServices {
     pub browser: AgentBrowser,
     pub snapshots: Snapshots,
+    /// `ctx.log` lines by Scenario, printed with the Scenario's result so
+    /// parallel Scenarios do not interleave.
+    logs: Mutex<HashMap<String, Vec<LogLine>>>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +68,34 @@ fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
 }
 
 impl HuntServices {
+    pub fn new(browser: AgentBrowser, snapshots: Snapshots) -> Self {
+        Self {
+            browser,
+            snapshots,
+            logs: Mutex::default(),
+        }
+    }
+
+    /// The lines a Scenario logged, oldest first.
+    pub fn take_logs(&self, scenario_id: &str) -> Vec<LogLine> {
+        self.logs.lock().unwrap().remove(scenario_id).unwrap_or_default()
+    }
+
+    fn log(&self, params: &Value) -> bool {
+        let (Some(id), Some(message)) = (
+            params.get("scenarioId").and_then(Value::as_str),
+            params.get("message").and_then(Value::as_str),
+        ) else {
+            return false;
+        };
+        let step = self.snapshots.current_step(id);
+        self.logs.lock().unwrap().entry(id.to_string()).or_default().push(LogLine {
+            step,
+            message: message.to_string(),
+        });
+        true
+    }
+
     pub async fn scenario_started(&self, scenario: &ScenarioRun) {
         self.snapshots.scenario_started(scenario);
     }
@@ -204,6 +239,7 @@ impl CoreServices for HuntServices {
             return self.browser.handle(method, params_value).await;
         }
         match method {
+            "log" if self.log(&params_value) => Ok(Value::Null),
             "snapshot.match" => self.match_text(params(params_value)?),
             "snapshot.inline" => self.match_inline(params(params_value)?),
             "screen.reached" => self.screen(params(params_value)?).await,

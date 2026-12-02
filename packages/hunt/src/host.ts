@@ -106,6 +106,7 @@ async function initialize(params: { protocolVersion: string; stepFiles: string[]
       keyword: d.keyword,
       pattern: describe(d),
       location: d.location ?? null,
+      regex: d.pattern instanceof RegExp,
     })),
   };
 }
@@ -204,8 +205,33 @@ async function scenarioEnd(params: { id: string }) {
   return null;
 }
 
+interface GroupJson {
+  start: number | null;
+  value: string | null;
+  children: GroupJson[];
+}
+
+function groupJson(g: { value: string; start?: number; children: readonly any[] }): GroupJson {
+  return {
+    start: g.start ?? null,
+    value: g.value ?? null,
+    children: g.children.map(groupJson),
+  };
+}
+
+/** A Step's return value as JSON, or a string when it cannot be serialized. */
+function returned(value: unknown): Json | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(value)) as Json;
+  } catch {
+    return String(value);
+  }
+}
+
 async function stepRun(params: {
   scenarioId: string;
+  captureValue?: boolean;
   text: string;
   docString?: string | null;
   table?: string[][] | null;
@@ -232,16 +258,33 @@ async function stepRun(params: {
   }
 
   const { c, args } = matches[0];
+  const definition = compiled.indexOf(c);
+  const argumentsJson = args!.map((a) => ({
+    group: groupJson(a.group),
+    parameterTypeName: a.parameterType.name ?? null,
+  }));
   const values = args!.map((a) => a.getValue(null));
   if (params.docString != null) values.push(params.docString);
   if (params.table != null) values.push(params.table);
 
   const started = performance.now();
   try {
-    await c.def.fn(ctx, ...values);
-    return { status: "passed", durationMs: performance.now() - started };
+    const result = await c.def.fn(ctx, ...values);
+    return {
+      status: "passed",
+      durationMs: performance.now() - started,
+      definition,
+      arguments: argumentsJson,
+      value: params.captureValue ? (returned(result) ?? null) : null,
+    };
   } catch (e) {
-    return { status: "failed", durationMs: performance.now() - started, error: errorOf(e) };
+    return {
+      status: "failed",
+      durationMs: performance.now() - started,
+      error: errorOf(e),
+      definition,
+      arguments: argumentsJson,
+    };
   }
 }
 

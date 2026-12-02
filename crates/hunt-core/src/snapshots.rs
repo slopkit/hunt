@@ -572,6 +572,7 @@ mod tests {
             name: name.into(),
             tags: vec![],
             line: 1,
+            scenario_line: 1,
             steps: vec![],
         }
     }

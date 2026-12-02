@@ -26,7 +26,7 @@ pub fn scenario(outcome: &ScenarioOutcome) -> String {
         s.name,
         outcome.duration_ms
     );
-    for step in &outcome.steps {
+    for (index, step) in outcome.steps.iter().enumerate() {
         let _ = writeln!(
             out,
             "    {} {}{}",
@@ -34,6 +34,19 @@ pub fn scenario(outcome: &ScenarioOutcome) -> String {
             step.step.keyword,
             step.step.text
         );
+        for log in outcome.logs.iter().filter(|l| l.step == index) {
+            for line in log.message.lines() {
+                let _ = writeln!(out, "        │ {line}");
+            }
+        }
+        if let Some(value) = &step.value {
+            if !value.is_null() {
+                let text = serde_json::to_string_pretty(value).unwrap_or_default();
+                for (i, line) in text.lines().enumerate() {
+                    let _ = writeln!(out, "        {}{line}", if i == 0 { "→ " } else { "  " });
+                }
+            }
+        }
         if let Some(err) = &step.error {
             for line in err.message.lines() {
                 let _ = writeln!(out, "        {line}");
