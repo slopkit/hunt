@@ -95,7 +95,7 @@ export function diffLines(expected: string, actual: string): string {
   return out.join("\n");
 }
 
-export type SnapshotOutcome = "matched" | "written" | "updated" | "mismatch" | "unverified";
+export type SnapshotOutcome = "matched" | "written" | "updated" | "mismatch" | "unrecorded" | "unverified";
 
 export interface ScreenOptions {
   /** CSS selectors hidden behind grey boxes in the screenshot (changing data). */

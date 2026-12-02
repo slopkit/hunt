@@ -13,7 +13,7 @@
     jq
   ];
 
-  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh";
+  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh && bash scripts/test-explore.sh";
 
   enterShell = ''
     echo "slopkit/hunt dev shell"

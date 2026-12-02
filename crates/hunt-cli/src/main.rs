@@ -16,6 +16,7 @@ use hunt_core::snapshots::{Snapshots, Update};
 use hunt_core::protocol::StepStatus;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
+use hunt_core::explore;
 use hunt_core::messages::MessageWriter;
 use hunt_core::runner::{RunOptions, ScenarioOutcome};
 use hunt_core::{report, runner};
@@ -56,6 +57,23 @@ enum Command {
     },
     /// List the Step definitions the Step Host loads.
     Steps {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run Steps once, without a .feature file: an Exploration. Nothing is
+    /// recorded in the Baseline. Steps are arguments ("When I sign up as \"Ada\""),
+    /// or lines on stdin when there are none (or the argument is `-`). A line
+    /// without a keyword is a Step too; tables and doc strings follow their Step.
+    Explore {
+        /// The Steps, one per argument (an argument may span lines).
+        steps: Vec<String>,
+        /// Name of the Exploration, shown in the output and used by --save.
+        #[arg(long, default_value = "Exploration")]
+        name: String,
+        /// Write the Steps as a new Scenario in this .feature file (promote the Exploration).
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+        /// Print the outcome as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -137,6 +155,53 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             host.shutdown().await?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Explore { steps, name, save, json } => {
+            let input = if steps.is_empty() || steps == ["-"] {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                text
+            } else {
+                steps.join("\n")
+            };
+            let lines = explore::normalize(&input)?;
+            let scenario = explore::compile(&name, &lines)?;
+            if let Some(path) = &save {
+                if path.exists() {
+                    bail!("{} exists; --save writes a new file", path.display());
+                }
+            }
+            let run_id = hunt_core::trace::random_hex(8);
+            let services = Arc::new(services(&config, &run_id, Update::Explore));
+            let host = start_host(&config, services.clone()).await?;
+            let timeout = Duration::from_secs(config.step_timeout_secs);
+            let options = RunOptions { capture_values: true };
+            let outcome = runner::run_scenario(&host, &services, &run_id, &scenario, timeout, options).await?;
+            host.shutdown().await?;
+            let ok = outcome.status() == StepStatus::Passed;
+            let snaps = services.snapshots.finish(false, false)?;
+            let screens = services.snapshots.screens();
+            if json {
+                println!("{}", serde_json::json!({ "outcome": outcome, "snapshots": snaps, "screens": screens }));
+            } else {
+                println!("Exploration (nothing is recorded in the Baseline)");
+                print!("{}", report::scenario(&outcome));
+                if let Some(line) = snaps.line() {
+                    println!("{line}");
+                }
+                for s in &screens {
+                    let state = s.state.as_deref().map(|st| format!(" · {st}")).unwrap_or_default();
+                    println!("Screen: {}{state}{}", s.screen, s.screenshot.as_ref().map(|p| format!("  {}", p.display())).unwrap_or_default());
+                }
+            }
+            if let Some(path) = &save {
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(path, explore::feature_text(&name, &lines, false))?;
+                eprintln!("hunt: saved the Steps as a Scenario in {}", path.display());
+            }
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         Command::Run { tags, json, format, messages, workers, update, ci } => {
             let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
