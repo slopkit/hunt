@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hunt-core", "crates/hunt-cli"]
+members = ["crates/hunt-core", "crates/hunt-cli", "crates/hunt-remote", "crates/hunt-server"]
 
 [workspace.package]
 edition = "2024"

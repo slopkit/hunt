@@ -18,6 +18,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 - Stubs: `ctx.stub(rule)` registers a Decoy Rule scoped to the Scenario run (a fixed `respond`, or a `handler` module that Decoy runs, see `examples/stubs`), `ctx.stubCalls()` reads Decoy's Call Journal, and the Rules are removed when the Scenario ends (`scripts/test-stubs.sh`).
 - Clock Shifts: `ctx.clock.shift("15d")`, `shiftTo`, `advance`, `freeze`, `reset` go to every Clock Driver (Jetlag through `HUNT_JETLAG_URLS`, plus product drivers from `ClockDriver(...)`), and a Scenario that shifted the clock is reset when it ends ([docs/clock.md](docs/clock.md), `scripts/test-clock.sh`).
 - Snapshots and Screens: `ctx.expect(value).toMatchSnapshot(name?)` and `.toMatchInlineSnapshot()` with Serializers, `ctx.screen(name, state?, {mask})` with automatic screenshot Snapshots, `hunt run -u` / `--ci`, Jest-format `__snapshots__/*.snap` ([docs/snapshots.md](docs/snapshots.md), `scripts/test-snapshots.sh`).
+- Hosted service: `hunt serve` stores runs and screenshot media, builds the Experience Map from the main branch, and draws a Run Overview image per run; `hunt upload` sends a run, `[server]` in `hunt.toml` lets `hunt run` fetch missing Baseline images so other machines verify screenshots ([docs/hosted.md](docs/hosted.md), `scripts/test-hosted.sh`).
 - `@slopkit/hunt` (`packages/hunt`): `Given`/`When`/`Then`/`Step`, `Before`/`After`, Cucumber Expressions. Runs on Node and Bun.
 
 ## Try it

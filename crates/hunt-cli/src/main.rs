@@ -83,6 +83,33 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Run the hosted service (media storage, Experience Map, Run Overview). See docs/hosted.md.
+    Serve(hunt_server::ServeArgs),
+    /// Send a run to the hosted service: screenshots, Cucumber Messages, Screens and a Mapping
+    /// Run's map.json when there is one. Needs `[server]` in hunt.toml and the token in the
+    /// environment (HUNT_TOKEN).
+    Upload {
+        /// The run id (a directory in the artifacts directory). Default: the newest run.
+        run: Option<String>,
+        /// Branch the run belongs to (default: CI_COMMIT_REF_NAME, else git).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Commit the run belongs to (default: CI_COMMIT_SHA, else git).
+        #[arg(long)]
+        commit: Option<String>,
+        /// Name of the Environment the run was against.
+        #[arg(long)]
+        environment: Option<String>,
+        /// Cucumber Messages file (default: messages.ndjson in the run's directory).
+        #[arg(long, value_name = "FILE")]
+        messages: Option<PathBuf>,
+        /// A Mapping Run's map.json (default: map.json in the run's directory, if present).
+        #[arg(long, value_name = "FILE")]
+        map: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run Scenarios.
     Run {
         #[arg(long, short)]
@@ -122,6 +149,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
+    if let Command::Serve(args) = cli.command {
+        hunt_server::serve(args).await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut config = Config::find(&cli.dir)?;
     if let Some(runtime) = &cli.runtime {
         config.runtime = runtime.split_whitespace().map(String::from).collect();
@@ -162,6 +193,49 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             host.shutdown().await?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Serve(_) => unreachable!("handled above"),
+        Command::Upload { run, branch, commit, environment, messages, map, json } => {
+            let client = hunt_remote::Client::from_config(&config)
+                .map_err(anyhow::Error::msg)?
+                .context("no [server] in hunt.toml")?;
+            let run_id = match run {
+                Some(r) => r,
+                None => hunt_remote::sync::latest_run(&config)?,
+            };
+            let meta = hunt_remote::sync::RunMeta { branch, commit, environment, messages, map };
+            let (receipt, sent, files) = tokio::task::spawn_blocking(move || -> Result<_> {
+                let files = hunt_remote::sync::build_upload(&config, &run_id, meta)?;
+                let (receipt, sent) = hunt_remote::sync::upload(&client, &files, &config)?;
+                Ok((receipt, sent, (client, files)))
+            })
+            .await??;
+            let (client, files) = files;
+            let abs = |p: &str| client.absolute(p);
+            if json {
+                println!("{}", serde_json::json!({
+                    "run": receipt.run_id,
+                    "runUrl": abs(&receipt.run_url),
+                    "overviewSvg": abs(&receipt.overview_svg),
+                    "overviewPng": abs(&receipt.overview_png),
+                    "map": abs(&receipt.map_url),
+                    "mediaSent": sent,
+                }));
+            } else {
+                println!(
+                    "Uploaded run {} ({} Screens, {} images sent{}{})",
+                    receipt.run_id,
+                    files.upload.screens.len(),
+                    sent,
+                    if files.upload.messages.is_some() { "" } else { ", no Cucumber Messages" },
+                    if files.upload.map.is_some() { ", with map.json" } else { "" },
+                );
+                println!("Run:           {}", abs(&receipt.run_url));
+                println!("Run Overview:  {}", abs(&receipt.overview_svg));
+                println!("Experience Map: {}", abs(&receipt.map_url));
+                println!("Markdown:      ![Run Overview]({})", abs(&receipt.overview_svg));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Db { name } => {
             let sources = DataSources::new(&config.data_sources)?;
             let names = match name {
@@ -199,6 +273,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             let run_id = hunt_core::trace::random_hex(8);
+            fetch_baseline(&config).await;
             let services = Arc::new(services(&config, &run_id, Update::Explore)?);
             let host = start_host(&config, services.clone()).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
@@ -241,7 +316,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 Update::New
             };
+            fetch_baseline(&config).await;
             let services = Arc::new(services(&config, &run_id, mode)?);
+            // With a hosted service configured, keep the run's messages next to
+            // its screens so `hunt upload` can send them.
+            let messages = match messages {
+                None if config.server.is_some() && format != Format::Message => {
+                    let dir = config.root.join(&config.artifacts).join(&run_id);
+                    std::fs::create_dir_all(&dir)?;
+                    Some(dir.join("messages.ndjson"))
+                }
+                other => other,
+            };
             let workers = workers.unwrap_or(config.workers);
             if workers == 0 {
                 bail!("workers must be at least 1");
@@ -322,6 +408,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             // Obsolete Snapshots are only known after a full, passing run.
             let complete = tags.is_none() && ok;
             let snaps = services.snapshots.finish(update && complete, complete)?;
+            if mode != Update::None && (update || snaps.written + snaps.updated > 0) {
+                push_baseline(&config).await;
+            }
             let mut screens = services.snapshots.screens();
             screens.sort_by_key(|r| (order.iter().position(|id| *id == r.scenario_id), r.step));
             let artifacts = config.root.join(&config.artifacts).join(&run_id);
@@ -346,6 +435,42 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
+    }
+}
+
+/// Downloads Baseline images this machine lacks from the hosted service, so
+/// screenshots are verified rather than "unverified". Never fails the run.
+async fn fetch_baseline(config: &Config) {
+    let client = match hunt_remote::Client::from_config(config) {
+        Ok(Some(c)) => c,
+        Ok(None) => return,
+        Err(warning) => return eprintln!("hunt: {warning}"),
+    };
+    let config = config.clone();
+    let result = tokio::task::spawn_blocking(move || hunt_remote::sync::fetch_missing(&config, &client)).await;
+    match result {
+        Ok(Ok(r)) => {
+            if r.fetched > 0 {
+                eprintln!("hunt: fetched {} Baseline image(s) from the hosted service", r.fetched);
+            }
+            if !r.missing.is_empty() {
+                eprintln!("hunt: {} Baseline image(s) are not on the hosted service; their screenshots stay unverified", r.missing.len());
+            }
+        }
+        Ok(Err(e)) => eprintln!("hunt: cannot fetch Baseline images: {e:#}"),
+        Err(e) => eprintln!("hunt: cannot fetch Baseline images: {e}"),
+    }
+}
+
+/// Sends new Baseline images to the hosted service. Never fails the run.
+async fn push_baseline(config: &Config) {
+    let Ok(Some(client)) = hunt_remote::Client::from_config(config) else { return };
+    let config = config.clone();
+    match tokio::task::spawn_blocking(move || hunt_remote::sync::push_baseline_media(&config, &client)).await {
+        Ok(Ok(0)) => {}
+        Ok(Ok(n)) => eprintln!("hunt: sent {n} new Baseline image(s) to the hosted service"),
+        Ok(Err(e)) => eprintln!("hunt: cannot send Baseline images: {e:#}"),
+        Err(e) => eprintln!("hunt: cannot send Baseline images: {e}"),
     }
 }
 

@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# End to end for the hosted service: start `hunt serve` on a random port, run
+# examples/hosted on "machine A" (the Reference Environment), upload, read the
+# Experience Map and the Run Overview, then show that "machine B", which has
+# only the committed .snap files, verifies screenshots through the service
+# where a machine without a [server] reports them unverified.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd examples/hosted && npm install --no-audit --no-fund >/dev/null 2>&1)
+cargo build -q
+hunt="$root/target/debug/hunt"
+work="$(mktemp -d)"
+server_pid=""
+cleanup() { [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+fail() { echo "FAIL: $*"; exit 1; }
+ok() { echo "ok: $*"; }
+
+# A machine is a directory with the example and (optionally) a [server].
+machine() { # machine <dir> <with-server: yes|no>
+  mkdir -p "$1"
+  cp -r examples/hosted/features examples/hosted/steps examples/hosted/package.json "$1/"
+  rm -rf "$1/features/__snapshots__"
+  ln -s "$root/examples/hosted/node_modules" "$1/node_modules"
+  cp examples/hosted/hunt.toml "$1/hunt.toml"
+  if [ "$2" = yes ]; then
+    printf '\n[server]\nurl = "%s"\nproject = "shop"\n' "$url" >> "$1/hunt.toml"
+  fi
+}
+run() { # run <dir> [args...]  (sets $out and $code)
+  local dir=$1; shift
+  set +e; out=$("$hunt" -C "$dir" "$@" 2>&1); code=$?; set -e
+}
+expect() { # expect <code> <pattern> -- <description>
+  [ "$code" = "$1" ] || { echo "$out"; fail "$3: exit $code, want $1"; }
+  grep -q -- "$2" <<<"$out" || { echo "$out"; fail "$3: no /$2/"; }
+  ok "$3"
+}
+api() { curl -sS -H "Authorization: Bearer $token" "$@"; }
+
+token="s3cret-token-for-shop"
+font="$(fc-match -f '%{file}' sans 2>/dev/null || true)"
+font_args=(); [ -n "$font" ] && [ -f "$font" ] && font_args=(--font "$font")
+"$hunt" serve --listen 127.0.0.1:0 --data "$work/data" --project "shop=$token" "${font_args[@]}" >"$work/server.log" 2>&1 &
+server_pid=$!
+for _ in $(seq 50); do grep -q listening "$work/server.log" && break; sleep 0.1; done
+url="$(sed -n 's/.*listening on \(http[^ ]*\).*/\1/p' "$work/server.log")"
+[ -n "$url" ] || { cat "$work/server.log"; fail "the server did not start"; }
+ok "server at $url"
+export HUNT_TOKEN="$token"
+
+# Auth.
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/p/shop/map.json")" = 401 ] || fail "no token must be refused"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer nope-nope-nope' "$url/p/shop/map.json")" = 401 ] || fail "wrong token must be refused"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data x -H "Authorization: Bearer $token" "$url/p/shop/media/$(printf %064d 0)")" = 422 ] || fail "media must hash to its name"
+ok "tokens are required; media must hash to its name"
+
+# Machine A: the Reference Environment, on main.
+machine "$work/a" yes
+run "$work/a" run
+expect 0 "Snapshots: 3 written" "A: Baseline written"
+grep -q "sent 3 new Baseline image" <<<"$out" || fail "A should push its Baseline images"
+run "$work/a" upload --branch main --commit aaaaaaa1111111
+expect 0 "Uploaded run" "A: uploaded"
+echo "$out" | sed 's/^/    /'
+run_a="$(ls "$work/a/.hunt/runs")"
+
+map="$(api "$url/p/shop/map.json")"
+[ "$(jq '.screens | length' <<<"$map")" = 3 ] || { echo "$map"; fail "the map has 3 Screens"; }
+jq -e '.screens[] | select(.name=="welcome") | .states[] | select(.state=="signed-in") | .screenshot | length == 64' <<<"$map" >/dev/null || fail "welcome · signed-in has a screenshot"
+jq -e '.edges[] | select(.from=="sign-up" and .to=="welcome · signed-in") | .label | test("sign up as")' <<<"$map" >/dev/null || { echo "$map"; fail "an edge sign-up to welcome labelled by the Step"; }
+jq -e '[.screens[].states[].status] | all(. == "passed")' <<<"$map" >/dev/null || fail "all passed"
+ok "Experience Map: 3 Screens, Screen State, an edge labelled by the Step, all passed"
+api "$url/p/shop/map" | grep -q "Experience Map" || fail "HTML map"
+api "$url/p/shop/map" | grep -q "signed-in" || fail "HTML map shows the Screen State"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/p/shop/map?token=$token")" = 200 ] || fail "?token= works for pages"
+ok "HTML map page"
+
+# Machine B: a fresh checkout. It has the committed .snap files, not the images.
+machine "$work/b" yes
+machine "$work/c" no
+for m in b c; do cp -r "$work/a/features/__snapshots__" "$work/$m/features/"; done
+[ ! -e "$work/b/.hunt" ] || fail "B must start without media"
+
+# The page changed (HOSTED_ACCENT): C has no server and cannot tell, B can.
+export HOSTED_ACCENT="#cc2222"
+run "$work/c" run
+expect 0 "3 unverified" "C (no server): screenshots are unverified"
+run "$work/b" run
+expect 1 "fetched 3 Baseline image" "B (server): Baseline images fetched"
+grep -q "2 failed" <<<"$out" || { echo "$out"; fail "B should verify, and fail, the changed screenshots (a failing Step skips the rest of its Scenario)"; }
+grep -q "unverified" <<<"$out" && fail "B must not report unverified"
+ok "B (server): screenshots verified against the fetched Baseline, not unverified"
+run "$work/b" upload --branch feature/accent --commit bbbbbbb2222222
+expect 0 "Uploaded run" "B: uploaded"
+run_b="$(ls "$work/b/.hunt/runs")"
+
+# The main map did not change (B is on another branch); the Run Overview shows
+# before and after.
+[ "$(api "$url/p/shop/map.json" | jq '.runs | length')" = 1 ] || fail "only main runs build the map"
+svg="$(curl -sS "$url/p/shop/runs/$run_b/overview.svg")"   # no token: the run id is the capability
+grep -q "<svg" <<<"$svg" && grep -q "FAILED" <<<"$svg" || fail "overview.svg says FAILED"
+[ "$(grep -o 'data:image/png;base64' <<<"$svg" | wc -l)" = 4 ] || fail "overview has before and after for 2 changes"
+grep -q "feature/accent" <<<"$svg" || fail "overview names the branch"
+[ "$(curl -s -o /dev/null -w '%{content_type}' "$url/p/shop/runs/$run_b/overview.svg")" = "image/svg+xml" ] || fail "svg content type"
+ok "Run Overview SVG: FAILED, 2 before-and-after pairs, public by run id"
+curl -sS "$url/p/shop/runs/$run_a/overview.svg" | grep -q "PASSED" || fail "A's overview says PASSED"
+if [ ${#font_args[@]} -gt 0 ]; then
+  curl -sS -o "$work/o.png" "$url/p/shop/runs/$run_b/overview.png"
+  [ "$(head -c 4 "$work/o.png" | tail -c 3)" = "PNG" ] || fail "overview.png is a PNG"
+  [ -z "${HUNT_TEST_KEEP:-}" ] || cp "$work/o.png" "$HUNT_TEST_KEEP"
+  ok "Run Overview PNG ($(stat -c %s "$work/o.png") bytes)"
+else
+  echo "skip: no font found (fc-match), PNG not checked"
+fi
+
+# Accepting the change: -u on B updates the Baseline and pushes its images.
+run "$work/b" run -u
+expect 0 "3 updated" "B: -u accepts the new screenshots"
+grep -q "sent 1 new Baseline image" <<<"$out" || { echo "$out"; fail "-u should push the new Baseline images"; }
+ok "-u pushed the one Baseline image the run upload had not sent"
+# Machine D: fresh checkout of B's committed .snap files verifies against them.
+machine "$work/d" yes
+cp -r "$work/b/features/__snapshots__" "$work/d/features/"
+run "$work/d" run
+expect 0 "fetched 3 Baseline image" "D: fresh machine fetches the accepted Baseline"
+grep -q "3 matched" <<<"$out" || fail "D should match"
+
+# Server restart keeps everything.
+kill "$server_pid"; wait "$server_pid" 2>/dev/null || true
+"$hunt" serve --listen 127.0.0.1:0 --data "$work/data" --project "shop=$token" >"$work/server2.log" 2>&1 &
+server_pid=$!
+for _ in $(seq 50); do grep -q listening "$work/server2.log" && break; sleep 0.1; done
+url="$(sed -n 's/.*listening on \(http[^ ]*\).*/\1/p' "$work/server2.log")"
+[ "$(api "$url/p/shop/runs" | jq length)" = 2 ] || fail "runs survive a restart"
+ok "runs and media survive a restart"
+echo "hosted: all checks passed"

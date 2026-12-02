@@ -1,0 +1,76 @@
+# Hosted service
+
+`hunt serve` is the service behind the Baseline's screenshots, the Experience Map and the Run Overview. One binary, one data directory, no database. Decisions: [the hosted service ADR](adr/2026-12-03-hosted-service-storage-and-auth-adr.md). Check it end to end with `scripts/test-hosted.sh`.
+
+## Run it
+
+```sh
+hunt serve --data /var/lib/hunt --listen 0.0.0.0:7430 \
+  --project shop=$SHOP_TOKEN --viewer shop=$SHOP_VIEWER_TOKEN \
+  --font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+| Option (environment) | |
+|---|---|
+| `--listen` (`HUNT_SERVER_LISTEN`) | default `127.0.0.1:7430`; port `0` picks a free one and prints it |
+| `--data` (`HUNT_SERVER_DATA`) | default `hunt-data` |
+| `--project NAME=TOKEN` (`HUNT_SERVER_PROJECTS`, comma separated) | a project and its read-write token (at least 8 characters) |
+| `--viewer NAME=TOKEN` (`HUNT_SERVER_VIEWERS`) | a read-only token for the same project |
+| `--projects-file FILE` | lines of `NAME TOKEN [VIEWER-TOKEN]`, `#` comments |
+| `--main-branch` | the branch the Experience Map is built from, default `main` |
+| `--font FILE` (`HUNT_SERVER_FONT`) | a font for the PNG Run Overview. System fonts are tried too |
+
+Put it behind TLS. Back up the data directory (media is only ever added). One server process per data directory.
+
+## Connect a product
+
+```toml
+# hunt.toml
+[server]
+url = "https://hunt.example.com"
+project = "shop"
+# token_env = "HUNT_TOKEN"     # the token is read from this variable, never from the file
+```
+
+- `hunt run` downloads the Baseline images (the `image sha256:` entries of the committed `.snap` files) that this machine lacks, then verifies screenshots against them. Without `[server]`, or for images the service does not have, a changed screenshot is "unverified" and does not fail. If the service cannot be reached, the run goes on and says so.
+- `hunt run -u` (and any run that writes Snapshots) sends the new Baseline images to the service. Commit the `.snap` files; merging the MR is what accepts the change.
+- With `[server]` set, `hunt run` also keeps `messages.ndjson` (Cucumber Messages) in the run's artifacts directory, for `hunt upload`.
+
+```sh
+hunt run                         # artifacts go to .hunt/runs/<run>
+hunt upload                      # newest run; or `hunt upload <run>`
+```
+
+`hunt upload` sends the run's Cucumber Messages, `screens.json` and screenshots, and `map.json` when a Mapping Run wrote one (`--map FILE` names another). Branch and commit come from `CI_COMMIT_REF_NAME` / `CI_COMMIT_SHA` (or the GitHub equivalents), else from git; `--branch`, `--commit` and `--environment` override. It prints the run's URL, the Run Overview URL and a Markdown image to paste into the MR.
+
+## Routes
+
+All under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or full), or `?token=` (which sets a cookie for browsing). Writes need the full token in the header.
+
+| Route | |
+|---|---|
+| `PUT media/<sha256>` | store a screenshot; the bytes must hash to the name. `HEAD` and `GET` read it |
+| `PUT runs/<id>` | upload a run (JSON: `run_id`, `branch`, `commit`, `messages`, `screens`, `map`); 409 while its media is missing |
+| `GET runs` | JSON list, `?branch=` filters |
+| `GET runs/<id>` | the run's page; `runs/<id>/run.json` is the record, `runs/<id>/map.json` the uploaded Mapping Run map |
+| `GET map`, `GET map.json` | the Experience Map; `?branch=` builds it from another branch |
+| `GET runs/<id>/overview.svg`, `overview.png` | the Run Overview. No token: the run id is the capability |
+| `GET /healthz` | `ok` |
+
+## The Experience Map
+
+Built on every read from the newest 50 runs on the main branch, so a run limited by `--tags` does not hide the Screens it skipped.
+
+- **Nodes**: Screens, each with its Screen States. A node shows the latest screenshot, its result (failed when its Scenario failed or its screenshot was a mismatch), the Scenarios that reach it, and the run it was last seen in.
+- **Edges**: for every Scenario, consecutive Screens reached are joined. The label is the Action Steps between them (for example `I sign up as "Ada"`), and an edge counts the runs that took it.
+- **Function Coverage**: when a run's `map.json` is uploaded, the newest one annotates matching nodes (`nodes[].{screen,state|id,coverage}`) and edges (`edges[].{from,to,coverage}`). Anything else in the file is kept but ignored. Without it the map has no coverage and says so.
+
+## The Run Overview
+
+One image per run: the run's id, branch, commit and result; Scenarios passed, Screens reached, Snapshots matched, new or changed, and unverified; the failed Scenarios and their failing Step; and, for up to five Snapshots that changed, the Baseline's image (the latest on the main branch before this run) next to the run's. Screenshots that are new show "new Snapshot".
+
+```md
+![Run Overview](https://hunt.example.com/p/shop/runs/<run>/overview.svg)
+```
+
+The SVG embeds its thumbnails and works anywhere an image can be linked. The PNG (`overview.png`, twice the size) is for places that do not render SVG. It needs a font on the server; without one it answers 501.

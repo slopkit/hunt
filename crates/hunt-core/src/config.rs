@@ -11,8 +11,13 @@
 //! # artifacts = ".hunt/runs"
 //!
 //! [snapshots]                      # optional
-//! media = ".hunt/media"            # screenshot store until the hosted service
+//! media = ".hunt/media"            # local cache of the hosted service's media
 //! tolerance_percent = 0.0          # differing pixels a screenshot may have
+//!
+//! [server]                         # optional: the hosted service (docs/hosted.md)
+//! url = "https://hunt.example.com"
+//! project = "shop"
+//! # token_env = "HUNT_TOKEN"       # where the project token is read from
 //!
 //! [data_sources.app]               # optional: read-only Postgres for Steps (ctx.db)
 //! url_env = "APP_DATABASE_URL"     # or `url = "postgres://readonly@host/db"`
@@ -55,12 +60,31 @@ pub struct Config {
     pub browser: BrowserConfig,
     #[serde(default)]
     pub snapshots: SnapshotSettings,
+    /// The hosted service that stores media and recorded runs.
+    #[serde(default)]
+    pub server: Option<ServerSettings>,
     /// Read-only databases Steps can query, by name.
     #[serde(default)]
     pub data_sources: std::collections::BTreeMap<String, crate::datasource::DataSourceConfig>,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
+}
+
+/// `[server]`: where `hunt run` fetches missing Baseline images from and
+/// `hunt upload` sends runs. The token is never in the file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    pub url: String,
+    pub project: String,
+    /// Name of the environment variable holding the project token.
+    #[serde(default = "default_token_env")]
+    pub token_env: String,
+}
+
+fn default_token_env() -> String {
+    "HUNT_TOKEN".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]

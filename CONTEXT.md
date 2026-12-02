@@ -116,6 +116,10 @@ _Avoid_: formatter, normalizer, redactor
 All of a product's Snapshots as committed on its main branch. The Experience Map is compared against it. A change to the Baseline is accepted by approving and merging the merge request that changes it.
 _Avoid_: golden, reference run, approved map
 
+**Hosted Service**:
+The Hunt server a team runs for a product: it keeps the runs and the screenshots of the Baseline, builds the Experience Map from the runs on the main branch, and draws a Run Overview for each run. It never decides what the Baseline is; the main branch does.
+_Avoid_: backend, cloud, dashboard
+
 **Run Overview**:
 A single shareable image that sums up one run: its numbers, plus small before-and-after thumbnails of the Snapshots that changed. People and agents paste it into merge request descriptions or comments.
 _Avoid_: report, summary card, badge

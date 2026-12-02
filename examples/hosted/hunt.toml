@@ -1,0 +1,6 @@
+features = "features"
+steps = ["steps/**/*.ts"]
+runtime = ["node"]
+
+# The e2e script (scripts/test-hosted.sh) adds a [server] section pointing at
+# a local `hunt serve`; the token comes from HUNT_TOKEN.

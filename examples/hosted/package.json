@@ -1,0 +1,8 @@
+{
+  "name": "hunt-example-hosted",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@slopkit/hunt": "file:../../packages/hunt"
+  }
+}
