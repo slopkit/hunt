@@ -247,6 +247,103 @@ impl AgentBrowser {
         self.artifacts.join(slug).join(file)
     }
 
+    /// Whether the Scenario has opened its browser.
+    pub async fn is_open(&self, scenario_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .await
+            .get(scenario_id)
+            .is_some_and(|s| s.opened)
+    }
+
+    /// Replaces the text of `mask` selectors with a fixed placeholder on a
+    /// grey box (or restores it), so values that change every run (emails,
+    /// dates) change neither the pixels nor the layout of the screenshot.
+    async fn set_mask(&self, session: &str, mask: &[String], on: bool) -> Result<(), RpcError> {
+        if mask.is_empty() {
+            return Ok(());
+        }
+        let selector = serde_json::to_string(&mask.join(", ")).unwrap_or_default();
+        let js = if on {
+            format!(
+                "(() => {{ for (const e of document.querySelectorAll({selector})) {{ \
+                 if (e.hasAttribute('data-hunt-mask')) continue; \
+                 e.setAttribute('data-hunt-mask', e.textContent); \
+                 e.setAttribute('data-hunt-mask-style', e.getAttribute('style') ?? ''); \
+                 e.textContent = '••••••'; \
+                 e.style.background = '#808080'; e.style.color = '#808080'; }} return true; }})()"
+            )
+        } else {
+            "(() => { for (const e of document.querySelectorAll('[data-hunt-mask]')) { \
+             e.textContent = e.getAttribute('data-hunt-mask'); \
+             const st = e.getAttribute('data-hunt-mask-style'); \
+             if (st) e.setAttribute('style', st); else e.removeAttribute('style'); \
+             e.removeAttribute('data-hunt-mask'); e.removeAttribute('data-hunt-mask-style'); } return true; })()"
+                .to_string()
+        };
+        self.exec(session, &["eval".into(), js]).await.map(|_| ())
+    }
+
+    /// Takes a Screen's screenshot to `path` with `mask` applied, and, when
+    /// `baseline` is given, compares the page with it. Returns
+    /// `(matches, mismatch percent, diff image)` for the comparison.
+    pub async fn capture_screen(
+        &self,
+        scenario_id: &str,
+        path: &Path,
+        mask: &[String],
+        full: bool,
+        baseline: Option<(&Path, &Path)>,
+    ) -> Result<Option<(bool, f64, PathBuf)>, RpcError> {
+        let session = self.session(scenario_id).await?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| failure(format!("cannot create {}: {e}", dir.display())))?;
+        }
+        self.set_mask(&session, mask, true).await?;
+        let result = async {
+            let mut args = vec!["screenshot".to_string(), path.display().to_string()];
+            if full {
+                args.push("--full".into());
+            }
+            self.exec(&session, &args).await?;
+            let Some((baseline, diff_out)) = baseline else {
+                return Ok(None);
+            };
+            let mut args = vec![
+                "diff".to_string(),
+                "screenshot".into(),
+                "--baseline".into(),
+                baseline.display().to_string(),
+                "--output".into(),
+                diff_out.display().to_string(),
+            ];
+            if full {
+                args.push("--full".into());
+            }
+            let data = self.exec(&session, &args).await?;
+            let same_size = data.get("dimensionMismatch").is_none_or(Value::is_null);
+            let percent = data
+                .get("mismatchPercentage")
+                .and_then(Value::as_f64)
+                .unwrap_or(100.0);
+            let matched = data.get("match").and_then(Value::as_bool) == Some(true);
+            Ok(Some((
+                matched && same_size,
+                if same_size { percent } else { 100.0 },
+                diff_out.to_path_buf(),
+            )))
+        }
+        .await;
+        let _ = self.set_mask(&session, mask, false).await;
+        result
+    }
+
+    /// Where a Screen's screenshot goes for this run.
+    pub fn screen_path(&self, scenario_id: &str, file: &str) -> PathBuf {
+        self.artifacts.join(slug(scenario_id)).join("screens").join(file)
+    }
+
     /// Handles a `browser.*` call from a Step.
     pub async fn handle(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let scenario = params
@@ -371,7 +468,7 @@ fn slug(scenario_id: &str) -> String {
     slug_str(&file)
 }
 
-fn slug_str(s: &str) -> String {
+pub(crate) fn slug_str(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
         .collect::<String>()

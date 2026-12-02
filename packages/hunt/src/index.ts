@@ -16,10 +16,13 @@
 import type { Browser } from "./browser.js";
 import type { StubCall, StubCallFilter, StubRule } from "./stubs.js";
 import type { Clock } from "./clock.js";
+import type { Expectation, ScreenOptions, ScreenResult } from "./snapshot.js";
 
 export type { Browser, Target } from "./browser.js";
 
 export { ClockDriver } from "./clock.js";
+export { Serializer, hideKeys, serialize } from "./snapshot.js";
+export type { Expectation, ScreenOptions, ScreenResult, SerializerDefinition, SnapshotOutcome } from "./snapshot.js";
 export type { Clock, ClockDriverDefinition, Offset } from "./clock.js";
 
 export type { PathMatch, StubCall, StubCallFilter, StubResponse, StubRule } from "./stubs.js";
@@ -82,6 +85,13 @@ export interface Context {
    * Scenario that shifts the clock is reset when it ends.
    */
   readonly clock: Clock;
+  /**
+   * Declares that the Scenario reached a Screen (and optional Screen State).
+   * With a browser open, its screenshot is compared with the Baseline.
+   */
+  screen(name: string, state?: string, options?: ScreenOptions): Promise<ScreenResult>;
+  /** Jest-style data Snapshots: `await ctx.expect(value).toMatchSnapshot()`. */
+  expect(value: unknown): Expectation;
 }
 
 /** Adds `traceparent` and merges `baggage` into `headers`. */

@@ -24,6 +24,7 @@ import {
 } from "./index.js";
 import { addStub, removeStubs, stubCalls } from "./stubs.js";
 import { makeClock, resetClock } from "./clock.js";
+import { makeExpect, makeScreen } from "./snapshot.js";
 import { makeBrowser } from "./browser.js";
 
 // Keep stdout clean for the protocol.
@@ -162,6 +163,12 @@ function makeContext(info: ScenarioInfo): Live {
     stubCalls(filter = {}) {
       return stubCalls(filter, info.traceId);
     },
+    screen: makeScreen((method, params) =>
+      callCore(method, { scenarioId: info.id, ...(params as object) }),
+    ),
+    expect: makeExpect((method, params) =>
+      callCore(method, { scenarioId: info.id, ...(params as object) }),
+    ),
     clock: makeClock(() => {
       live.clockShifted = true;
     }),
