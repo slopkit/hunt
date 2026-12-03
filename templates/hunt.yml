@@ -22,7 +22,7 @@ spec:
       options: ["download", "cargo", "none"]
     download_url:
       description: "Where install_method=download fetches the hunt binary from. {version} is replaced."
-      default: "$CI_API_V4_URL/projects/slopkit%2Fhunt/packages/generic/hunt/{version}/hunt-x86_64-linux"
+      default: "$CI_API_V4_URL/projects/slopkit%2Fhunt/packages/generic/hunt/{version}/hunt-linux-amd64"
     image:
       description: "Container image the jobs run in. It needs git, curl, sed, a JavaScript runtime for the Step Host and whatever your browser Adapter needs."
       default: "node:24-bookworm"
@@ -129,7 +129,7 @@ spec:
           export PATH="$HOME/.local/bin:$PATH" ;;
         cargo)
           [ -n "$[[ inputs.hunt_version ]]" ] || { echo "hunt component: set the hunt_version input"; exit 1; }
-          cargo install --locked --git "$CI_SERVER_PROTOCOL://gitlab-ci-token:$CI_JOB_TOKEN@$CI_SERVER_FQDN/slopkit/hunt.git" --tag "v$[[ inputs.hunt_version ]]" hunt-cli
+          cargo install --locked --git "$CI_SERVER_PROTOCOL://gitlab-ci-token:$CI_JOB_TOKEN@$CI_SERVER_FQDN/slopkit/hunt.git" --tag "$[[ inputs.hunt_version ]]" hunt-cli
           export PATH="$HOME/.cargo/bin:$PATH" ;;
       esac
       hunt --version
