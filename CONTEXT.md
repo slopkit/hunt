@@ -86,6 +86,14 @@ _Avoid_: database fixture, seed, test database
 A dedicated run that records which code each Step touched, so a code change can be traced to the Scenarios and Screens it affects. It runs one Scenario at a time (one Worker), so the Function Coverage of one Step's requests never mixes with another's. Running in parallel against isolated product processes is planned for Controlled Environments.
 _Avoid_: coverage run, profiling run, index build
 
+**Index**:
+The latest record of which files and functions each Scenario touched, built from Mapping Runs and kept with the main branch's runs.
+_Avoid_: coverage report, mapping table
+
+**Selection**:
+The Scenarios a merge request's run executes: those the Index maps to the change, plus every `@smoke` Scenario. When the Index cannot say, the Selection is the whole suite, and a nightly full run backstops it.
+_Avoid_: test impact analysis, subset, filter
+
 ### Output
 
 **Function Coverage**:

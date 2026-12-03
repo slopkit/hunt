@@ -8,13 +8,14 @@
   };
 
   packages = with pkgs; [
+    yq-go
     curl
     git
     jq
     postgresql
   ];
 
-  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh && bash scripts/test-explore.sh && bash scripts/test-datasource.sh && bash scripts/test-hosted.sh";
+  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh && bash scripts/test-explore.sh && bash scripts/test-datasource.sh && bash scripts/test-hosted.sh && bash scripts/test-ci.sh";
 
   enterShell = ''
     echo "slopkit/hunt dev shell"

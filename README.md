@@ -20,6 +20,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 - Clock Shifts: `ctx.clock.shift("15d")`, `shiftTo`, `advance`, `freeze`, `reset` go to every Clock Driver (Jetlag through `HUNT_JETLAG_URLS`, plus product drivers from `ClockDriver(...)`), and a Scenario that shifted the clock is reset when it ends ([docs/clock.md](docs/clock.md), `scripts/test-clock.sh`).
 - Snapshots and Screens: `ctx.expect(value).toMatchSnapshot(name?)` and `.toMatchInlineSnapshot()` with Serializers, `ctx.screen(name, state?, {mask})` with automatic screenshot Snapshots, `hunt run -u` / `--ci`, Jest-format `__snapshots__/*.snap` ([docs/snapshots.md](docs/snapshots.md), `scripts/test-snapshots.sh`).
 - Hosted service: `hunt serve` stores runs and screenshot media, builds the Experience Map from the main branch, and draws a Run Overview image per run; `hunt upload` sends a run, `[server]` in `hunt.toml` lets `hunt run` fetch missing Baseline images so other machines verify screenshots ([docs/hosted.md](docs/hosted.md), `scripts/test-hosted.sh`).
+- GitLab CI: the catalog component `templates/hunt.yml` runs merge requests on the Scenarios `hunt select` picks from the diff plus `@smoke`, the full suite on main and nightly, and posts the Run Overview to the merge request; `hunt run --scenarios-from FILE` runs a selection ([docs/ci.md](docs/ci.md), `scripts/test-ci.sh`).
 - `@slopkit/hunt` (`packages/hunt`): `Given`/`When`/`Then`/`Step`, `Before`/`After`, Cucumber Expressions. Runs on Node and Bun.
 
 ## Try it
