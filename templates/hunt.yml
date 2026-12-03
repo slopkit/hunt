@@ -1,0 +1,293 @@
+# GitLab CI/CD catalog component for SlopKit Hunt. Docs: docs/ci.md
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/slopkit/hunt/hunt@<version>
+#       inputs:
+#         hunt_version: "0.1.0"
+#         environment_url: "https://staging.example.com"
+#
+# Jobs (names are prefixed with `job_prefix`):
+#   hunt-mr       merge request pipelines: Scenarios selected from the diff + @smoke, Run Overview note
+#   hunt-main     default-branch pipelines: the full suite, uploaded (the Baseline-bearing run)
+#   hunt-nightly  schedule pipelines (HUNT_SCHEDULE unset or "full"): the full suite
+#   hunt-mapping  schedule pipelines with HUNT_SCHEDULE=mapping: a Mapping Run that refreshes the index
+spec:
+  inputs:
+    hunt_version:
+      description: "Hunt release to install (install_method download or cargo). Pin it."
+      default: ""
+    install_method:
+      description: "download = fetch `hunt` from download_url; cargo = cargo install from the repo; none = hunt is already in the image (or setup_command installs it)"
+      default: "download"
+      options: ["download", "cargo", "none"]
+    download_url:
+      description: "Where install_method=download fetches the hunt binary from. {version} is replaced."
+      default: "$CI_API_V4_URL/projects/slopkit%2Fhunt/packages/generic/hunt/{version}/hunt-x86_64-linux"
+    image:
+      description: "Container image the jobs run in. It needs git, curl, sed, a JavaScript runtime for the Step Host and whatever your browser Adapter needs."
+      default: "node:24-bookworm"
+    setup_command:
+      description: "Shell run after hunt is installed, from project_dir: install Step dependencies and the browser (e.g. `npm ci && npx agent-browser install`)."
+      default: ""
+    project_dir:
+      description: "Directory holding hunt.toml, relative to the repository root."
+      default: "."
+    workers:
+      description: "Workers (parallel Step Hosts) for runs; Controlled Scenarios still run alone."
+      default: 4
+      type: number
+    smoke_tags:
+      description: "Tag expression for the Scenarios that always run in merge requests."
+      default: "@smoke"
+    unmapped_threshold:
+      description: "Changed files the index may not know before a merge request runs the full suite."
+      default: 0
+      type: number
+    shared_ratio:
+      description: "A file used by more than this share of Scenarios is shared code: changing it runs the full suite. 1 disables."
+      default: "0.5"
+    select_args:
+      description: "Extra arguments for `hunt select` (--ignore GLOB, --full-on GLOB, --service-prefix api=services/api/, --agent-cmd CMD)."
+      default: ""
+    run_args:
+      description: "Extra arguments for every `hunt run` (e.g. a tag expression: -t 'not @prod-only')."
+      default: ""
+    server_url:
+      description: "Hosted Service URL. Empty: use [server] from hunt.toml, or none."
+      default: ""
+    server_project:
+      description: "Hosted Service project name (with server_url, when hunt.toml has no [server])."
+      default: ""
+    token_var:
+      description: "Name of the masked CI/CD variable holding the Hosted Service project token."
+      default: "HUNT_TOKEN"
+    gitlab_token_var:
+      description: "Name of a masked CI/CD variable with a project access token (api scope) used to post the Run Overview as a merge request note. If unset or empty, no note is posted."
+      default: "HUNT_GITLAB_TOKEN"
+    environment_url:
+      description: "URL of the Environment under test, exported to Steps as HUNT_ENVIRONMENT_URL."
+      default: ""
+    environment_name:
+      description: "Name of the Environment, recorded with uploaded runs (hunt upload --environment)."
+      default: ""
+    reference_environment:
+      description: "true when environment_url is the product's Reference Environment: only then do default-branch and nightly runs upload and become Baseline-bearing."
+      default: true
+      type: boolean
+    job_prefix:
+      description: "Prefix of the job names."
+      default: "hunt"
+    stage_mr:
+      description: "Stage of the merge request job."
+      default: "test"
+    stage_main:
+      description: "Stage of the default-branch job."
+      default: "test"
+    stage_nightly:
+      description: "Stage of the nightly and mapping jobs."
+      default: "test"
+    runner_tags:
+      description: "Runner tags for every job."
+      type: array
+      default: []
+    resource_group:
+      description: "GitLab resource group serializing jobs against one Environment. Empty: none."
+      default: "hunt-environment"
+    artifact_expire_in:
+      description: "How long run artifacts are kept."
+      default: "14 days"
+    enable_mr:
+      type: boolean
+      default: true
+    enable_main:
+      type: boolean
+      default: true
+    enable_nightly:
+      type: boolean
+      default: true
+    enable_mapping:
+      description: "The scheduled Mapping Run. Needs Stalker Sensors in the Environment and rat (docs/mapping.md)."
+      type: boolean
+      default: false
+    mapping_args:
+      description: "Extra arguments for the Mapping Run (e.g. -t '@mapping')."
+      default: ""
+---
+# Shared script pieces. Plain POSIX sh, because slim images have no bash.
+.hunt-prepare:
+  script:
+    - |
+      set -eu
+      HUNT_ROOT="$PWD"
+      case "$[[ inputs.install_method ]]" in
+        download)
+          [ -n "$[[ inputs.hunt_version ]]" ] || { echo "hunt component: set the hunt_version input"; exit 1; }
+          url="$(printf '%s' "$[[ inputs.download_url ]]" | sed "s|{version}|$[[ inputs.hunt_version ]]|g")"
+          mkdir -p "$HOME/.local/bin"
+          curl --fail --silent --show-error --location --header "JOB-TOKEN: $CI_JOB_TOKEN" -o "$HOME/.local/bin/hunt" "$url"
+          chmod +x "$HOME/.local/bin/hunt"
+          export PATH="$HOME/.local/bin:$PATH" ;;
+        cargo)
+          [ -n "$[[ inputs.hunt_version ]]" ] || { echo "hunt component: set the hunt_version input"; exit 1; }
+          cargo install --locked --git "$CI_SERVER_PROTOCOL://gitlab-ci-token:$CI_JOB_TOKEN@$CI_SERVER_FQDN/slopkit/hunt.git" --tag "v$[[ inputs.hunt_version ]]" hunt-cli
+          export PATH="$HOME/.cargo/bin:$PATH" ;;
+      esac
+      hunt --version
+      cd "$[[ inputs.project_dir ]]"
+      # A [server] given as inputs, when hunt.toml has none.
+      if [ -n "$[[ inputs.server_url ]]" ] && ! grep -q '^\[server\]' hunt.toml; then
+        printf '\n[server]\nurl = "%s"\nproject = "%s"\n' "$[[ inputs.server_url ]]" "$[[ inputs.server_project ]]" >> hunt.toml
+      fi
+      # hunt reads the project token from HUNT_TOKEN; token_var names where this pipeline keeps it.
+      if [ "$[[ inputs.token_var ]]" != "HUNT_TOKEN" ]; then
+        HUNT_TOKEN="$(printenv "$[[ inputs.token_var ]]" || true)"; export HUNT_TOKEN
+      fi
+      if [ -n "$[[ inputs.environment_url ]]" ]; then HUNT_ENVIRONMENT_URL="$[[ inputs.environment_url ]]"; export HUNT_ENVIRONMENT_URL; fi
+      [ -z "$HUNT_SETUP" ] || sh -c "$HUNT_SETUP"
+      mkdir -p .hunt/ci
+      export HUNT_ROOT
+
+# Uploads the newest run (if a server and token are configured) and, in a merge
+# request, creates or updates one note with the Run Overview.
+.hunt-upload:
+  script:
+    - |
+      upload() { # upload <extra hunt upload args>
+        if ! grep -q '^\[server\]' hunt.toml || [ -z "${HUNT_TOKEN:-}" ]; then
+          echo "hunt component: no [server] or no token: not uploading"; return 0
+        fi
+        env_arg=""; [ -z "$[[ inputs.environment_name ]]" ] || env_arg="--environment $[[ inputs.environment_name ]]"
+        if ! hunt upload --json $env_arg "$@" > .hunt/ci/upload.json; then echo "hunt component: upload failed"; return 0; fi
+        cat .hunt/ci/upload.json
+        overview="$(sed -n 's/.*"overviewSvg":"\([^"]*\)".*/\1/p' .hunt/ci/upload.json)"
+        run_url="$(sed -n 's/.*"runUrl":"\([^"]*\)".*/\1/p' .hunt/ci/upload.json)"
+        echo "Run: $run_url"; echo "Run Overview: $overview"
+        gl_token="$(printenv "$[[ inputs.gitlab_token_var ]]" || true)"
+        if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -n "$gl_token" ] && [ -n "$overview" ]; then
+          body="<!-- hunt-run-overview -->
+      ![Run Overview]($overview)
+
+      [Run and Experience Map]($run_url) for \`$CI_COMMIT_SHORT_SHA\` (${hunt_summary:-})"
+          api="$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests/$CI_MERGE_REQUEST_IID/notes"
+          note_id=""
+          if command -v jq >/dev/null 2>&1; then
+            note_id="$(curl -sS --header "PRIVATE-TOKEN: $gl_token" "$api?per_page=100&sort=desc" | jq -r '[.[]? | select(.body | startswith("<!-- hunt-run-overview -->"))][0].id // empty')"
+          fi
+          if [ -n "$note_id" ]; then
+            curl -sS --fail -X PUT --header "PRIVATE-TOKEN: $gl_token" --data-urlencode "body=$body" "$api/$note_id" >/dev/null || echo "hunt component: could not update the MR note"
+          else
+            curl -sS --fail -X POST --header "PRIVATE-TOKEN: $gl_token" --data-urlencode "body=$body" "$api" >/dev/null || echo "hunt component: could not post the MR note"
+          fi
+        fi
+      }
+
+.hunt-job:
+  image: $[[ inputs.image ]]
+  tags: $[[ inputs.runner_tags ]]
+  resource_group: $[[ inputs.resource_group ]]
+  variables:
+    GIT_DEPTH: "0"
+    HUNT_SETUP:
+      value: $[[ inputs.setup_command ]]
+      expand: false
+
+$[[ inputs.job_prefix ]]-mr:
+  extends: .hunt-job
+  stage: $[[ inputs.stage_mr ]]
+  rules:
+    - if: '"$[[ inputs.enable_mr ]]" == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - !reference [.hunt-prepare, script]
+    - !reference [.hunt-upload, script]
+    - |
+      # The index: a local file, the Hosted Service, or the latest Mapping Run job's artifact.
+      if [ ! -f .hunt/index.json ]; then
+        curl -sS --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" -o .hunt/index.json \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/$(printf '%s' "$[[ inputs.project_dir ]]/.hunt/index.json" | sed 's|^\./||')?job=$[[ inputs.job_prefix ]]-mapping" 2>/dev/null \
+          || rm -f .hunt/index.json
+      fi
+      base="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      git -C "$HUNT_ROOT" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$HUNT_ROOT" fetch --quiet origin "$base" || true
+      hunt select --diff "$base...$CI_COMMIT_SHA" --always '$[[ inputs.smoke_tags ]]' \
+        --unmapped-threshold $[[ inputs.unmapped_threshold ]] --shared-ratio $[[ inputs.shared_ratio ]] \
+        --out .hunt/ci/selection.txt --json $[[ inputs.select_args ]] > .hunt/ci/selection.json
+      hunt_summary="$(sed -n 's/.*"reason": "\(.*\)",/\1/p' .hunt/ci/selection.json | head -1)"
+      if [ ! -s .hunt/ci/selection.txt ]; then echo "hunt component: nothing selected, nothing to run"; exit 0; fi
+      status=0
+      hunt run --ci --workers $[[ inputs.workers ]] --scenarios-from .hunt/ci/selection.txt \
+        --messages .hunt/ci/messages.ndjson $[[ inputs.run_args ]] || status=$?
+      upload --messages .hunt/ci/messages.ndjson
+      exit $status
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.artifact_expire_in ]]
+    paths:
+      - $[[ inputs.project_dir ]]/.hunt/ci/
+      - $[[ inputs.project_dir ]]/.hunt/runs/
+
+$[[ inputs.job_prefix ]]-main:
+  extends: .hunt-job
+  stage: $[[ inputs.stage_main ]]
+  rules:
+    - if: '"$[[ inputs.enable_main ]]" == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - !reference [.hunt-prepare, script]
+    - !reference [.hunt-upload, script]
+    - |
+      status=0
+      hunt run --ci --workers $[[ inputs.workers ]] --messages .hunt/ci/messages.ndjson $[[ inputs.run_args ]] || status=$?
+      # Only the Reference Environment's runs may feed the Experience Map and the Baseline.
+      if [ "$[[ inputs.reference_environment ]]" = "true" ]; then upload --messages .hunt/ci/messages.ndjson; fi
+      exit $status
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.artifact_expire_in ]]
+    paths:
+      - $[[ inputs.project_dir ]]/.hunt/ci/
+      - $[[ inputs.project_dir ]]/.hunt/runs/
+
+$[[ inputs.job_prefix ]]-nightly:
+  extends: .hunt-job
+  stage: $[[ inputs.stage_nightly ]]
+  rules:
+    - if: '"$[[ inputs.enable_nightly ]]" == "true" && $CI_PIPELINE_SOURCE == "schedule" && ($HUNT_SCHEDULE == "full" || $HUNT_SCHEDULE == null || $HUNT_SCHEDULE == "")'
+  script:
+    - !reference [.hunt-prepare, script]
+    - !reference [.hunt-upload, script]
+    - |
+      status=0
+      hunt run --ci --workers $[[ inputs.workers ]] --messages .hunt/ci/messages.ndjson $[[ inputs.run_args ]] || status=$?
+      if [ "$[[ inputs.reference_environment ]]" = "true" ]; then upload --messages .hunt/ci/messages.ndjson; fi
+      exit $status
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.artifact_expire_in ]]
+    paths:
+      - $[[ inputs.project_dir ]]/.hunt/ci/
+      - $[[ inputs.project_dir ]]/.hunt/runs/
+
+$[[ inputs.job_prefix ]]-mapping:
+  extends: .hunt-job
+  stage: $[[ inputs.stage_nightly ]]
+  rules:
+    - if: '"$[[ inputs.enable_mapping ]]" == "true" && $CI_PIPELINE_SOURCE == "schedule" && $HUNT_SCHEDULE == "mapping"'
+  script:
+    - !reference [.hunt-prepare, script]
+    - !reference [.hunt-upload, script]
+    - |
+      status=0
+      hunt run --map --ci --messages .hunt/ci/messages.ndjson $[[ inputs.mapping_args ]] || status=$?
+      run_dir="$(ls -td .hunt/runs/*/ 2>/dev/null | head -1)"
+      if [ -n "$run_dir" ] && [ -f "${run_dir}map.json" ]; then
+        cp "${run_dir}map.json" .hunt/index.json
+        if [ "$[[ inputs.reference_environment ]]" = "true" ]; then upload --messages .hunt/ci/messages.ndjson; fi
+      else
+        echo "hunt component: the Mapping Run wrote no map.json"; status=1
+      fi
+      exit $status
+  artifacts:
+    when: always
+    expire_in: $[[ inputs.artifact_expire_in ]]
+    paths:
+      - $[[ inputs.project_dir ]]/.hunt/index.json
+      - $[[ inputs.project_dir ]]/.hunt/ci/
