@@ -1,0 +1,11 @@
+# cram release manifest. On a tag, the slopkit/cram/release component packs the
+# flake output `.#hunt` into one self-extracting binary (no Nix needed on the
+# target) and uploads it as packages/generic/hunt/<version>/hunt-linux-amd64.
+# Keep `version` equal to the crates' version and the release tag.
+[[app]]
+name     = "hunt"
+version  = "0.1.0"
+domain   = "hunt.slopkit.dev"
+channels = ["stable"]
+flake    = ".#hunt"
+bin      = "bin/hunt"

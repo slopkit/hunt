@@ -28,6 +28,14 @@ include:
       runner_tags: ["docker"]
 ```
 
+The Step files import `@slopkit/hunt`, published with each release to the slopkit/hunt npm registry on this GitLab. Point the `@slopkit` scope at it in the product's `.npmrc`, then `npm install @slopkit/hunt@0.1.0`:
+
+```ini
+@slopkit:registry=https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/npm/
+```
+
+In CI, `npm ci` reaches it with the job token when the product's project is allowed in slopkit/hunt's job token allowlist (or the packages are public).
+
 Then, in the product's project settings:
 
 1. **CI/CD variables** (masked): `HUNT_TOKEN`, the Hosted Service project token; `HUNT_GITLAB_TOKEN`, a project access token with the `api` scope and Developer role, which lets the job post the merge request note (without it the job still uploads and prints the link). Name them differently with the `token_var` and `gitlab_token_var` inputs.
@@ -39,7 +47,7 @@ Then, in the product's project settings:
 | Input | Default | |
 |---|---|---|
 | `hunt_version` | none | Hunt release. Required for `download` and `cargo`. Pin it |
-| `install_method` | `download` | `download` fetches `download_url` (`{version}` replaced; default the project's generic package registry, `hunt-x86_64-linux`), `cargo` installs the tag `v<hunt_version>` from the repository, `none` when `hunt` is already in the image |
+| `install_method` | `download` | `download` fetches `download_url` (`{version}` replaced; default the project's generic package registry, `hunt-linux-amd64`, a cram self-extracting binary that needs no Nix), `cargo` installs the tag `<hunt_version>` from the repository, `none` when `hunt` is already in the image |
 | `image` | `node:24-bookworm` | needs git, curl, sed and the runtime of your Step Host. Add `jq` to update the merge request note in place instead of posting a new one |
 | `setup_command` | none | shell run in `project_dir` after the install: dependencies, the browser |
 | `project_dir` | `.` | where `hunt.toml` is |
