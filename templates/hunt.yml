@@ -143,7 +143,7 @@ spec:
         HUNT_TOKEN="$(printenv "$[[ inputs.token_var ]]" || true)"; export HUNT_TOKEN
       fi
       if [ -n "$[[ inputs.environment_url ]]" ]; then HUNT_ENVIRONMENT_URL="$[[ inputs.environment_url ]]"; export HUNT_ENVIRONMENT_URL; fi
-      [ -z "$HUNT_SETUP" ] || sh -c "$HUNT_SETUP"
+      [ -z "${HUNT_SETUP:-}" ] || sh -c "$HUNT_SETUP"
       mkdir -p .hunt/ci
       export HUNT_ROOT
 
