@@ -1,0 +1,461 @@
+//! The Hunt hosted service. One binary, a data directory, no database.
+//! Routes (everything but `/healthz` is under `/p/{project}`), see
+//! `docs/hosted.md`:
+//!
+//! - `PUT|GET|HEAD /media/{sha256}`: content-addressed screenshots
+//! - `PUT /runs/{id}`, `GET /runs`, `GET /runs/{id}` (page), `GET /runs/{id}/run.json`
+//! - `GET /map`, `GET /map.json`: the Experience Map of the main branch
+//! - `GET /runs/{id}/overview.svg|png`: the Run Overview image
+
+pub mod html;
+pub mod map;
+pub mod model;
+pub mod overview;
+pub mod store;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use hunt_remote::wire::{Receipt, Upload, is_hash, is_name};
+use sha2::{Digest, Sha256};
+
+use crate::store::{Store, now_ms, sha256_hex};
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct ServeArgs {
+    /// Address to listen on (port 0 picks a free one).
+    #[arg(long, env = "HUNT_SERVER_LISTEN", default_value = "127.0.0.1:7430")]
+    pub listen: SocketAddr,
+    /// Where media and runs are stored.
+    #[arg(long, env = "HUNT_SERVER_DATA", default_value = "hunt-data")]
+    pub data: PathBuf,
+    /// A project and its token, `NAME=TOKEN`. The token reads and writes.
+    #[arg(long = "project", env = "HUNT_SERVER_PROJECTS", value_delimiter = ',', value_name = "NAME=TOKEN")]
+    pub projects: Vec<String>,
+    /// A token that may only read the project, `NAME=TOKEN`, for people who
+    /// browse the Experience Map.
+    #[arg(long = "viewer", env = "HUNT_SERVER_VIEWERS", value_delimiter = ',', value_name = "NAME=TOKEN")]
+    pub viewers: Vec<String>,
+    /// A file with one project per line: `NAME TOKEN [VIEWER-TOKEN]`. `#` starts a comment.
+    #[arg(long, env = "HUNT_SERVER_PROJECTS_FILE")]
+    pub projects_file: Option<PathBuf>,
+    /// The branch the Experience Map is built from.
+    #[arg(long, env = "HUNT_SERVER_MAIN_BRANCH", default_value = "main")]
+    pub main_branch: String,
+    /// A font file for the PNG Run Overview (the SVG needs none). Repeatable.
+    /// System font directories are loaded as well.
+    #[arg(long = "font", env = "HUNT_SERVER_FONT", value_delimiter = ',')]
+    pub fonts: Vec<PathBuf>,
+}
+
+struct Auth {
+    token: String,
+    viewer: Option<String>,
+}
+
+pub struct AppState {
+    store: Store,
+    projects: HashMap<String, Auth>,
+    main_branch: String,
+    fonts: Arc<resvg::usvg::fontdb::Database>,
+}
+
+impl ServeArgs {
+    pub fn into_state(self) -> Result<Arc<AppState>> {
+        let mut projects: HashMap<String, Auth> = HashMap::new();
+        let mut add = |name: &str, token: &str, viewer: Option<&str>| -> Result<()> {
+            if !is_name(name) {
+                bail!("bad project name {name:?}: use letters, digits, - _ .");
+            }
+            if token.len() < 8 {
+                bail!("the token of project {name} is shorter than 8 characters");
+            }
+            let a = projects.entry(name.to_string()).or_insert(Auth { token: token.to_string(), viewer: None });
+            if let Some(v) = viewer {
+                a.viewer = Some(v.to_string());
+            }
+            Ok(())
+        };
+        for p in &self.projects {
+            let (n, t) = p.split_once('=').with_context(|| format!("--project wants NAME=TOKEN, got {p:?}"))?;
+            add(n.trim(), t.trim(), None)?;
+        }
+        if let Some(file) = &self.projects_file {
+            let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+            for line in text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()) {
+                let mut w = line.split_whitespace();
+                let (n, t) = (w.next().unwrap_or(""), w.next().context("a project line wants NAME TOKEN")?);
+                add(n, t, w.next())?;
+            }
+        }
+        for v in &self.viewers {
+            let (n, t) = v.split_once('=').with_context(|| format!("--viewer wants NAME=TOKEN, got {v:?}"))?;
+            let a = projects.get_mut(n.trim()).with_context(|| format!("--viewer for unknown project {n}"))?;
+            a.viewer = Some(t.trim().to_string());
+        }
+        if projects.is_empty() {
+            bail!("no projects: pass --project NAME=TOKEN (or --projects-file)");
+        }
+        let mut fonts = resvg::usvg::fontdb::Database::new();
+        fonts.load_system_fonts();
+        for f in &self.fonts {
+            fonts.load_font_file(f).with_context(|| format!("cannot load font {}", f.display()))?;
+        }
+        Ok(Arc::new(AppState { store: Store::open(self.data)?, projects, main_branch: self.main_branch, fonts: Arc::new(fonts) }))
+    }
+}
+
+/// Binds, prints the address, and serves until the process stops.
+pub async fn serve(args: ServeArgs) -> Result<()> {
+    let listen = args.listen;
+    let state = args.into_state()?;
+    let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
+    println!("hunt-server listening on http://{}", listener.local_addr()?);
+    use std::io::Write;
+    std::io::stdout().flush().ok();
+    axum::serve(listener, router(state)).await?;
+    Ok(())
+}
+
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/p/{project}/", get(project_page))
+        .route("/p/{project}/media/{hash}", put(put_media).get(get_media).layer(DefaultBodyLimit::max(64 << 20)))
+        .route("/p/{project}/runs", get(list_runs))
+        .route("/p/{project}/runs/{id}", put(put_run).get(run_page).layer(DefaultBodyLimit::max(256 << 20)))
+        .route("/p/{project}/runs/{id}/run.json", get(run_json))
+        .route("/p/{project}/runs/{id}/map.json", get(run_map_json))
+        .route("/p/{project}/runs/{id}/overview.svg", get(overview_svg))
+        .route("/p/{project}/runs/{id}/overview.png", get(overview_png))
+        .route("/p/{project}/map", get(map_page))
+        .route("/p/{project}/map.json", get(map_json))
+        .with_state(state)
+}
+
+type Query1 = Query<HashMap<String, String>>;
+
+fn err(code: StatusCode, msg: impl Into<String>) -> Response {
+    (code, msg.into()).into_response()
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (da, db) = (Sha256::digest(a.as_bytes()), Sha256::digest(b.as_bytes()));
+    da.iter().zip(db.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[derive(PartialEq, Eq)]
+enum Need {
+    Read,
+    Write,
+}
+
+/// A bearer token, or for reads also the project cookie or `?token=`.
+fn authorize(s: &AppState, project: &str, headers: &HeaderMap, q: &HashMap<String, String>, need: Need) -> Result<Option<String>, Response> {
+    let denied = || err(StatusCode::UNAUTHORIZED, "a valid project token is required (Authorization: Bearer <token>)");
+    let Some(auth) = s.projects.get(project) else { return Err(denied()) };
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string());
+    let mut candidates = vec![bearer];
+    if need == Need::Read {
+        let cookie_name = format!("hunt_token_{project}=");
+        let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| {
+            c.split(';').map(str::trim).find_map(|kv| kv.strip_prefix(cookie_name.as_str()).map(String::from))
+        });
+        candidates.push(cookie);
+        candidates.push(q.get("token").cloned());
+    }
+    for token in candidates.into_iter().flatten() {
+        if ct_eq(&token, &auth.token) || (need == Need::Read && auth.viewer.as_deref().is_some_and(|v| ct_eq(&token, v))) {
+            return Ok(Some(token));
+        }
+    }
+    Err(denied())
+}
+
+/// Sets the project cookie when the token came in the URL, so a browsing
+/// session works (images are separate requests).
+fn with_cookie(mut resp: Response, project: &str, q: &HashMap<String, String>, ok: &Option<String>) -> Response {
+    if let (Some(t), Some(_)) = (q.get("token"), ok) {
+        let c = format!("hunt_token_{project}={t}; Path=/p/{project}; HttpOnly; SameSite=Lax");
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            resp.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    resp
+}
+
+macro_rules! check {
+    ($s:expr, $p:expr, $h:expr, $q:expr, $need:expr) => {
+        match authorize(&$s, &$p, &$h, &$q, $need) {
+            Ok(t) => t,
+            Err(r) => return r,
+        }
+    };
+}
+
+fn safe_headers(content_type: &'static str, cache: &'static str) -> [(header::HeaderName, &'static str); 4] {
+    [
+        (header::CONTENT_TYPE, content_type),
+        (header::CACHE_CONTROL, cache),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"),
+    ]
+}
+
+async fn put_media(State(s): State<Arc<AppState>>, Path((project, hash)): Path<(String, String)>, headers: HeaderMap, q: Query1, body: Bytes) -> Response {
+    check!(s, project, headers, q.0, Need::Write);
+    if !is_hash(&hash) {
+        return err(StatusCode::BAD_REQUEST, "the media name must be the lowercase hex sha256 of the bytes");
+    }
+    if sha256_hex(&body) != hash {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "the bytes do not hash to the name");
+    }
+    match s.store.put_media(&project, &hash, &body) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn get_media(State(s): State<Arc<AppState>>, Path((project, hash)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    if !is_hash(&hash) {
+        return err(StatusCode::BAD_REQUEST, "bad media name");
+    }
+    match s.store.read_media(&project, &hash) {
+        Some(bytes) => (safe_headers("image/png", "private, max-age=31536000, immutable"), bytes).into_response(),
+        None => err(StatusCode::NOT_FOUND, "no such media"),
+    }
+}
+
+async fn put_run(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1, body: Bytes) -> Response {
+    check!(s, project, headers, q.0, Need::Write);
+    if !is_name(&id) {
+        return err(StatusCode::BAD_REQUEST, "bad run id");
+    }
+    let up: Upload = match serde_json::from_slice(&body) {
+        Ok(u) => u,
+        Err(e) => return err(StatusCode::BAD_REQUEST, format!("invalid upload: {e}")),
+    };
+    if up.run_id != id {
+        return err(StatusCode::BAD_REQUEST, "run_id does not match the URL");
+    }
+    let missing: Vec<&str> = up
+        .screens
+        .iter()
+        .filter_map(|sc| sc.hash.as_deref())
+        .filter(|h| !is_hash(h) || !s.store.has_media(&project, h))
+        .collect();
+    if !missing.is_empty() {
+        return err(StatusCode::CONFLICT, format!("upload these media first: {}", missing.join(", ")));
+    }
+    let record = model::ingest(&project, &up, now_ms());
+    if let Err(e) = s.store.put_run(record, up.messages.as_deref(), up.map.as_ref()) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"));
+    }
+    let base = format!("/p/{project}");
+    Json(Receipt {
+        run_id: id.clone(),
+        run_url: format!("{base}/runs/{id}"),
+        overview_svg: format!("{base}/runs/{id}/overview.svg"),
+        overview_png: format!("{base}/runs/{id}/overview.png"),
+        map_url: format!("{base}/map"),
+    })
+    .into_response()
+}
+
+async fn list_runs(State(s): State<Arc<AppState>>, Path(project): Path<String>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    let branch = q.0.get("branch");
+    let runs: Vec<_> = s
+        .store
+        .runs(&project)
+        .iter()
+        .filter(|r| branch.is_none_or(|b| *b == r.branch))
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id, "branch": r.branch, "commit": r.commit, "uploaded_at_ms": r.uploaded_at_ms,
+                "status": r.status(), "totals": r.totals(),
+            })
+        })
+        .collect();
+    Json(runs).into_response()
+}
+
+async fn project_page(State(s): State<Arc<AppState>>, Path(project): Path<String>, headers: HeaderMap, q: Query1) -> Response {
+    let ok = check!(s, project, headers, q.0, Need::Read);
+    with_cookie(Html(html::project(&project, &s.store.runs(&project))).into_response(), &project, &q.0, &ok)
+}
+
+async fn run_page(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
+    let ok = check!(s, project, headers, q.0, Need::Read);
+    match s.store.run(&project, &id) {
+        Some(r) => with_cookie(Html(html::run(&project, &r)).into_response(), &project, &q.0, &ok),
+        None => err(StatusCode::NOT_FOUND, "no such run"),
+    }
+}
+
+async fn run_json(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    match s.store.run(&project, &id) {
+        Some(r) => Json(serde_json::json!({ "run": &*r, "status": r.status(), "totals": r.totals() })).into_response(),
+        None => err(StatusCode::NOT_FOUND, "no such run"),
+    }
+}
+
+async fn run_map_json(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    match s.store.read_run_map(&project, &id) {
+        Some(m) => Json(m).into_response(),
+        None => err(StatusCode::NOT_FOUND, "this run has no map.json"),
+    }
+}
+
+fn build_map(s: &AppState, project: &str, q: &HashMap<String, String>) -> map::ExperienceMap {
+    let branch = q.get("branch").cloned().unwrap_or_else(|| s.main_branch.clone());
+    map::build(project, &branch, &s.store.runs(project), |r| s.store.read_run_map(project, &r.id))
+}
+
+async fn map_json(State(s): State<Arc<AppState>>, Path(project): Path<String>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    Json(build_map(&s, &project, &q.0)).into_response()
+}
+
+async fn map_page(State(s): State<Arc<AppState>>, Path(project): Path<String>, headers: HeaderMap, q: Query1) -> Response {
+    let ok = check!(s, project, headers, q.0, Need::Read);
+    with_cookie(Html(html::map(&build_map(&s, &project, &q.0))).into_response(), &project, &q.0, &ok)
+}
+
+/// The SVG of a run. It carries its own thumbnails, so it needs no token:
+/// the run id is the capability, and the image can sit in a merge request.
+fn overview_for(s: &AppState, project: &str, id: &str) -> Option<String> {
+    let run = s.store.run(project, id)?;
+    let main: Vec<_> = s
+        .store
+        .runs(project)
+        .into_iter()
+        .filter(|r| r.branch == s.main_branch && r.id != run.id && r.uploaded_at_ms <= run.uploaded_at_ms)
+        .collect();
+    let baseline = |key: &str| main.iter().find_map(|r| r.screens.iter().find(|sc| sc.key() == key && sc.hash.is_some()).and_then(|sc| sc.hash.clone()));
+    let image = |hash: &str| s.store.read_media(project, hash);
+    let changes = overview::changes(&run, baseline, image);
+    Some(overview::svg(&run, &html::date(run.uploaded_at_ms), &changes))
+}
+
+async fn overview_svg(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>) -> Response {
+    if !s.projects.contains_key(&project) {
+        return err(StatusCode::NOT_FOUND, "no such run");
+    }
+    match overview_for(&s, &project, &id) {
+        Some(svg) => (safe_headers("image/svg+xml", "public, max-age=300"), svg).into_response(),
+        None => err(StatusCode::NOT_FOUND, "no such run"),
+    }
+}
+
+async fn overview_png(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>) -> Response {
+    if !s.projects.contains_key(&project) {
+        return err(StatusCode::NOT_FOUND, "no such run");
+    }
+    let Some(svg) = overview_for(&s, &project, &id) else { return err(StatusCode::NOT_FOUND, "no such run") };
+    let fonts = s.fonts.clone();
+    match tokio::task::spawn_blocking(move || overview::png(&svg, &fonts)).await {
+        Ok(Some(png)) => (safe_headers("image/png", "public, max-age=300"), png).into_response(),
+        _ => err(StatusCode::NOT_IMPLEMENTED, "no font is available for the PNG: start hunt-server with --font FILE, or use overview.svg"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn app() -> (Router, PathBuf) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("hunt-server-test-{}-{n}", std::process::id()));
+        let args = ServeArgs {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            data: dir.clone(),
+            projects: vec!["shop=writer-token".into()],
+            viewers: vec!["shop=viewer-token".into()],
+            projects_file: None,
+            main_branch: "main".into(),
+            fonts: vec![],
+        };
+        (router(args.into_state().unwrap()), dir)
+    }
+
+    async fn call(app: &Router, method: &str, uri: &str, token: Option<&str>, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        let resp = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        let status = resp.status();
+        (status, axum::body::to_bytes(resp.into_body(), 1 << 28).await.unwrap().to_vec())
+    }
+
+    #[tokio::test]
+    async fn media_is_content_addressed_and_needs_a_token() {
+        let (app, dir) = app();
+        let bytes = b"not really a png".to_vec();
+        let hash = sha256_hex(&bytes);
+        let uri = format!("/p/shop/media/{hash}");
+        assert_eq!(call(&app, "PUT", &uri, None, bytes.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, "PUT", &uri, Some("viewer-token"), bytes.clone()).await.0, StatusCode::UNAUTHORIZED, "viewers cannot write");
+        assert_eq!(call(&app, "PUT", &uri, Some("writer-token"), b"other bytes".to_vec()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(call(&app, "HEAD", &uri, Some("writer-token"), vec![]).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "PUT", &uri, Some("writer-token"), bytes.clone()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "HEAD", &uri, Some("writer-token"), vec![]).await.0, StatusCode::OK);
+        let (status, got) = call(&app, "GET", &uri, Some("viewer-token"), vec![]).await;
+        assert_eq!((status, got), (StatusCode::OK, bytes));
+        assert_eq!(call(&app, "GET", &format!("/p/other/media/{hash}"), Some("writer-token"), vec![]).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, "GET", "/p/shop/media/..%2Fx", Some("writer-token"), vec![]).await.0, StatusCode::BAD_REQUEST);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_run_needs_its_media_first_and_then_shows_on_the_map() {
+        let (app, dir) = app();
+        let hash = sha256_hex(b"shot");
+        let upload = serde_json::json!({
+            "run_id": "r1", "branch": "main", "commit": "abc1234",
+            "screens": [{"scenario_id": "f.feature:1", "step": 0, "screen": "home", "outcome": "written", "hash": hash}],
+        });
+        let body = serde_json::to_vec(&upload).unwrap();
+        let (status, text) = call(&app, "PUT", "/p/shop/runs/r1", Some("writer-token"), body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&text));
+        call(&app, "PUT", &format!("/p/shop/media/{hash}"), Some("writer-token"), b"shot".to_vec()).await;
+        let (status, receipt) = call(&app, "PUT", "/p/shop/runs/r1", Some("writer-token"), body.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&receipt).contains("/p/shop/runs/r1/overview.svg"));
+        assert_eq!(call(&app, "PUT", "/p/shop/runs/r2", Some("writer-token"), body).await.0, StatusCode::BAD_REQUEST, "id must match the URL");
+
+        let (_, map) = call(&app, "GET", "/p/shop/map.json", Some("viewer-token"), vec![]).await;
+        let map: serde_json::Value = serde_json::from_slice(&map).unwrap();
+        assert_eq!(map["screens"][0]["name"], "home");
+        assert_eq!(map["screens"][0]["states"][0]["screenshot"], hash);
+        // The Run Overview needs no token; the run id is the capability.
+        let (status, svg) = call(&app, "GET", "/p/shop/runs/r1/overview.svg", None, vec![]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&svg).starts_with("<svg"));
+        assert_eq!(call(&app, "GET", "/p/shop/runs/nope/overview.svg", None, vec![]).await.0, StatusCode::NOT_FOUND);
+        let png = call(&app, "GET", "/p/shop/runs/r1/overview.png", None, vec![]).await.0;
+        assert!(png == StatusCode::OK || png == StatusCode::NOT_IMPLEMENTED, "PNG renders when a system font exists, else 501");
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

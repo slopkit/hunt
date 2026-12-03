@@ -53,9 +53,9 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
 `ctx.screen` declares that the Scenario reached a Screen (and Screen State). Hunt records it in `<artifacts>/<run>/screens.json` (the Experience Map's input) and, when the Scenario has a browser open, takes the Screen's screenshot as a Snapshot, `<Scenario> › screen <name> · <state>`.
 
 - `mask` replaces the text of matching elements with a fixed placeholder on a grey box, so values that change every run (emails, dates, ids) change neither the pixels nor the layout.
-- The `.snap` file stores `image sha256:<hex>`. The image goes to the media store, `[snapshots] media` in `hunt.toml` (default `.hunt/media`, a local stand-in for the hosted service, H12).
+- The `.snap` file stores `image sha256:<hex>`. The image goes to the media store, `[snapshots] media` in `hunt.toml` (default `.hunt/media`, a local cache of the [hosted service](hosted.md)'s media).
 - The same hash matches. A different hash is compared pixel by pixel with the Baseline image (agent-browser `diff screenshot`) and matches when at most `[snapshots] tolerance_percent` of pixels differ (default `0`). A failure names the percentage and a diff image.
-- When the Baseline image is not in the media store (another machine, before H12), a differing screenshot is reported as **unverified** and does not fail.
+- When the Baseline image is not in the media store (another machine without a `[server]`, see [hosted.md](hosted.md)), a differing screenshot is reported as **unverified** and does not fail.
 
 ## Updating
 
@@ -67,4 +67,4 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
 
 After a full, passing run (no `--tags`), Snapshots no Scenario used are reported as obsolete; `-u` removes them. The run ends with a line like `Snapshots: 5 matched, 1 written`.
 
-Not yet: the Run Overview image (H12 in the stack plan).
+The Run Overview image and the hosted media store are in [hosted.md](hosted.md).
