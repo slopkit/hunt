@@ -13,5 +13,6 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-02](./2026-12-02-workers-and-cucumber-messages-adr.md) | Workers with their own Step Hosts; Controlled Scenarios run alone; Cucumber Messages |
 | [2026-12-02](./2026-12-02-data-sources-in-the-core-adr.md) | Data Sources run in the core, read-only three ways |
 | [2026-12-03](./2026-12-03-hosted-service-storage-and-auth-adr.md) | Hosted service: file store, per-project content-addressed media, project tokens |
+| [2026-12-03](./2026-12-03-mapping-runs-one-worker-adr.md) | Mapping Runs use one Worker and key Function Coverage by run, Scenario and Step |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.

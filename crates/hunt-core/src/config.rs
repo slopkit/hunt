@@ -23,6 +23,11 @@
 //! url_env = "APP_DATABASE_URL"     # or `url = "postgres://readonly@host/db"`
 //! # statement_timeout_secs = 10    # max_rows = 1000    tls_ca_file = "ca.pem"
 //!
+//! [mapping]                        # optional, for `hunt run --map`
+//! rat_url = "http://127.0.0.1:7410"  # default: $STALKER_ENDPOINT
+//! # write_key_env = "RAT_WRITE_KEY"  # if rat needs a write key
+//! # keys = ["hunt.run", "hunt.scenario", "hunt.step"]   # the Sensors' STALKER_COVERAGE_KEYS
+//!
 //! [browser]                        # optional
 //! adapter = "agent-browser"
 //! args = ["--headed"]              # Browser Host and launch flags
@@ -66,6 +71,9 @@ pub struct Config {
     /// Read-only databases Steps can query, by name.
     #[serde(default)]
     pub data_sources: std::collections::BTreeMap<String, crate::datasource::DataSourceConfig>,
+    /// Mapping Runs (`hunt run --map`): where Function Coverage is read from.
+    #[serde(default)]
+    pub mapping: crate::mapping::MappingConfig,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
