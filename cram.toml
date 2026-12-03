@@ -2,6 +2,11 @@
 # flake output `.#hunt` into one self-extracting binary (no Nix needed on the
 # target) and uploads it as packages/generic/hunt/<version>/hunt-linux-amd64.
 # Keep `version` equal to the crates' version and the release tag.
+[project]
+# No update domain yet: installs do not self-update, so no channel pointer is
+# written (cram would otherwise fail the release with exit 42).
+website_optional = true
+
 [[app]]
 name     = "hunt"
 version  = "0.1.0"
