@@ -1,0 +1,52 @@
+# The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
+# other repos (the Rig `hunt` layer) can build them from a checkout of this one
+# without evaluating its flake.
+{ lib, rustPlatform, buildNpmPackage }:
+let
+  root = ../.;
+  # The Rust workspace only; examples, docs and scripts are not build inputs.
+  rustSrc = lib.fileset.toSource {
+    root = root;
+    fileset = lib.fileset.unions [
+      (root + "/Cargo.toml")
+      (root + "/Cargo.lock")
+      (root + "/crates")
+    ];
+  };
+in
+{
+  # The CLI: `hunt run`, `hunt explore`, `hunt serve`, `hunt upload`...
+  hunt = rustPlatform.buildRustPackage {
+    pname = "hunt";
+    version = "0.1.0";
+    src = rustSrc;
+    cargoLock.lockFile = root + "/Cargo.lock";
+    cargoBuildFlags = [ "--package" "hunt-cli" ];
+    # The tests start Postgres, browsers and Step Hosts; run them in the dev
+    # shell (`test`), not in the sandbox.
+    doCheck = false;
+    meta = {
+      description = "End-to-end testing toolkit for deployed products (Gherkin Scenarios, Snapshots, Experience Map)";
+      license = [ lib.licenses.mit lib.licenses.asl20 ];
+      mainProgram = "hunt";
+    };
+  };
+
+  # @slopkit/hunt, the Step definition SDK and Step Host, laid out as
+  # $out/lib/node_modules/@slopkit/hunt with its production dependencies, so a
+  # symlink into a product's node_modules (or NODE_PATH) finds it.
+  hunt-sdk = buildNpmPackage {
+    pname = "slopkit-hunt-sdk";
+    version = "0.1.0";
+    src = root + "/packages/hunt";
+    npmDepsHash = "sha256-mWYedxCJpv5g4WgFMId+x1SUpXi5Jvvru/9sbR16agM=";
+    buildPhase = "npm run build";
+    installPhase = ''
+      dest=$out/lib/node_modules/@slopkit/hunt
+      mkdir -p "$dest"
+      cp -r dist package.json "$dest"/
+      npm prune --omit=dev --offline
+      cp -r node_modules "$dest/"
+    '';
+  };
+}

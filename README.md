@@ -23,6 +23,17 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 - GitLab CI: the catalog component `templates/hunt.yml` runs merge requests on the Scenarios `hunt select` picks from the diff plus `@smoke`, the full suite on main and nightly, and posts the Run Overview to the merge request; `hunt run --scenarios-from FILE` runs a selection ([docs/ci.md](docs/ci.md), `scripts/test-ci.sh`).
 - `@slopkit/hunt` (`packages/hunt`): `Given`/`When`/`Then`/`Step`, `Before`/`After`, Cucumber Expressions. Runs on Node and Bun.
 
+## Install with Nix
+
+`flake.nix` builds the CLI and the SDK (`nix/package.nix` is also `callPackage`-able, which the Rig `hunt` layer uses):
+
+```console
+$ nix build .#hunt        # result/bin/hunt
+$ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its dependencies
+```
+
+A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
+
 ## Try it
 
 ```console
