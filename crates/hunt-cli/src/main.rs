@@ -6,6 +6,7 @@ use std::time::Duration;
 use std::collections::BTreeMap;
 use std::io::Write;
 
+mod select_cmd;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hunt_core::config::Config;
@@ -111,10 +112,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Choose the Scenarios a code change can affect, for `hunt run --scenarios-from`. See docs/ci.md.
+    Select(select_cmd::Args),
     /// Run Scenarios.
     Run {
         #[arg(long, short)]
         tags: Option<String>,
+        /// Only the Scenarios whose ids are listed in this file, one per line (from `hunt select`).
+        #[arg(long, value_name = "FILE")]
+        scenarios_from: Option<PathBuf>,
         /// Print one JSON result per Scenario instead of text (same as `--format json`).
         #[arg(long, conflicts_with = "format")]
         json: bool,
@@ -310,9 +316,19 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
-        Command::Run { tags, json, format, messages, workers, update, ci, map } => {
+        Command::Select(args) => {
+            select_cmd::run(config, args).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Run { tags, scenarios_from, json, format, messages, workers, update, ci, map } => {
             let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
-            let scenarios = selected(&config, tags.as_deref())?;
+            let mut scenarios = selected(&config, tags.as_deref())?;
+            if let Some(file) = &scenarios_from {
+                let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+                let want: std::collections::BTreeSet<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                scenarios.retain(|s| want.contains(s.id.as_str()));
+                eprintln!("hunt: {} Scenario(s) from {}", scenarios.len(), file.display());
+            }
             let run_id = hunt_core::trace::random_hex(8);
             let mode = if update {
                 Update::All

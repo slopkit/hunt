@@ -115,3 +115,21 @@ impl Client {
         Ok(r.body_mut().read_json()?)
     }
 }
+
+impl Client {
+    /// GET a project path (`runs?branch=main`) as text. `Ok(None)` on 404.
+    pub fn get_text(&self, path: &str) -> Result<Option<String>> {
+        let url = format!("{}/{}", self.project_url(), path.trim_start_matches('/'));
+        let mut r = self
+            .agent
+            .get(&url)
+            .header("authorization", self.auth())
+            .call()
+            .context("cannot reach the hosted service")?;
+        match r.status().as_u16() {
+            200 => Ok(Some(r.body_mut().with_config().limit(64 << 20).read_to_string()?)),
+            404 => Ok(None),
+            s => bail!("GET {path}: HTTP {s}"),
+        }
+    }
+}
