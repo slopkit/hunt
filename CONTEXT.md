@@ -83,10 +83,14 @@ _Avoid_: database fixture, seed, test database
 ### Code mapping
 
 **Mapping Run**:
-A dedicated run that records which code each Step touched, so a code change can be traced to the Scenarios and Screens it affects. On Controlled Environments it runs in parallel against isolated product processes. On staging or production it runs Steps one at a time.
+A dedicated run that records which code each Step touched, so a code change can be traced to the Scenarios and Screens it affects. It runs one Scenario at a time (one Worker), so the Function Coverage of one Step's requests never mixes with another's. Running in parallel against isolated product processes is planned for Controlled Environments.
 _Avoid_: coverage run, profiling run, index build
 
 ### Output
+
+**Function Coverage**:
+The functions, grouped by file and service, that a Step's requests executed, as Stalker records them and rat stores them. A Mapping Run attaches it to each Step, and to the Screens and transitions those Steps lead to.
+_Avoid_: coverage report, trace, profile
 
 **Experience Map**:
 A browsable atlas of a product's user-facing journeys (screens, states and the paths between them), built from recorded runs and overlaid with coverage and pass/fail.

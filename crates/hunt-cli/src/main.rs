@@ -18,6 +18,7 @@ use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
 use hunt_core::datasource::DataSources;
 use hunt_core::explore;
+use hunt_core::mapping;
 use hunt_core::messages::MessageWriter;
 use hunt_core::runner::{RunOptions, ScenarioOutcome};
 use hunt_core::{report, runner};
@@ -133,6 +134,10 @@ enum Command {
         /// Write no Snapshots: a missing one fails (for CI).
         #[arg(long)]
         ci: bool,
+        /// A Mapping Run: one Worker, then read each Step's Function Coverage from rat
+        /// and write `map.json` next to the run's other artifacts.
+        #[arg(long, conflicts_with = "workers")]
+        map: bool,
     },
 }
 
@@ -305,7 +310,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
-        Command::Run { tags, json, format, messages, workers, update, ci } => {
+        Command::Run { tags, json, format, messages, workers, update, ci, map } => {
             let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
             let scenarios = selected(&config, tags.as_deref())?;
             let run_id = hunt_core::trace::random_hex(8);
@@ -328,7 +333,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
                 other => other,
             };
-            let workers = workers.unwrap_or(config.workers);
+            // Function Coverage per request is exact only when measured requests
+            // do not overlap, so a Mapping Run has one Worker.
+            let workers = if map { 1 } else { workers.unwrap_or(config.workers) };
             if workers == 0 {
                 bail!("workers must be at least 1");
             }
@@ -412,18 +419,35 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 push_baseline(&config).await;
             }
             let mut screens = services.snapshots.screens();
+            let mut map_summary = None;
             screens.sort_by_key(|r| (order.iter().position(|id| *id == r.scenario_id), r.step));
             let artifacts = config.root.join(&config.artifacts).join(&run_id);
             if !screens.is_empty() {
                 std::fs::create_dir_all(&artifacts)?;
                 std::fs::write(artifacts.join("screens.json"), serde_json::to_string_pretty(&screens)?)?;
             }
+            if map {
+                let key = match &config.mapping.write_key_env {
+                    Some(var) => Some(std::env::var(var).with_context(|| format!("{var} (write_key_env) is not set"))?),
+                    None => None,
+                };
+                let rat = mapping::RatClient::new(&config.mapping.rat_url(), key.as_deref())?;
+                let coverage = mapping::collect(&rat, &config.mapping, &run_id, &outcomes).await?;
+                let built = mapping::build(&run_id, &outcomes, &screens, &coverage);
+                std::fs::create_dir_all(&artifacts)?;
+                let path = artifacts.join("map.json");
+                std::fs::write(&path, serde_json::to_string_pretty(&built)?)?;
+                map_summary = Some(format!("{}\n  {}", built.summary(), path.display()));
+            }
             if format == Format::Json {
-                println!("{}", serde_json::json!({ "snapshots": snaps, "screens": screens }));
+                println!("{}", serde_json::json!({ "snapshots": snaps, "screens": screens, "map": map_summary }));
             } else {
                 say(&format!("\n{}\n", report::summary(&outcomes)));
                 if let Some(line) = snaps.line() {
                     say(&format!("{line}\n"));
+                }
+                if let Some(text) = &map_summary {
+                    say(&format!("{text}\n"));
                 }
                 if !screens.is_empty() {
                     say(&format!(

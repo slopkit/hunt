@@ -226,6 +226,17 @@ pub fn coverage_label(v: &Value) -> String {
     match v {
         Value::Number(n) => n.to_string(),
         Value::Array(a) => format!("{} functions", a.len()),
+        // A Mapping Run's coverage: service -> file -> { functions: [...] }.
+        Value::Object(m) if !m.is_empty() && m.values().all(|files| files.as_object().is_some_and(|f| f.values().all(|c| c.get("functions").is_some_and(Value::is_array)))) => {
+            m.iter()
+                .map(|(service, files)| {
+                    let files = files.as_object().unwrap();
+                    let n: usize = files.values().filter_map(|c| c["functions"].as_array()).map(Vec::len).sum();
+                    format!("{service}: {n} functions in {} files", files.len())
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
         Value::Object(m) => {
             if let Some(a) = m.get("functions").and_then(Value::as_array) {
                 format!("{} functions", a.len())
@@ -296,5 +307,11 @@ mod tests {
         assert_eq!(coverage_label(m.screens[1].states[0].coverage.as_ref().unwrap()), "7");
         assert_eq!(m.edges[0].coverage, Some(serde_json::json!(3)));
         assert_eq!(m.coverage_from.as_deref(), Some("r"));
+    }
+
+    #[test]
+    fn labels_service_file_coverage_from_hunt_run_map() {
+        let c = serde_json::json!({"api": {"a.rs": {"functions": [{"name": "f"}, {"name": "g"}]}, "b.rs": {"functions": []}}, "web": {"w.ts": {"granularity": "script", "functions": []}}});
+        assert_eq!(coverage_label(&c), "api: 2 functions in 2 files; web: 0 functions in 1 files");
     }
 }

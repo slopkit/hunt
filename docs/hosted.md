@@ -63,7 +63,7 @@ Built on every read from the newest 50 runs on the main branch, so a run limited
 
 - **Nodes**: Screens, each with its Screen States. A node shows the latest screenshot, its result (failed when its Scenario failed or its screenshot was a mismatch), the Scenarios that reach it, and the run it was last seen in.
 - **Edges**: for every Scenario, consecutive Screens reached are joined. The label is the Action Steps between them (for example `I sign up as "Ada"`), and an edge counts the runs that took it.
-- **Function Coverage**: when a run's `map.json` is uploaded, the newest one annotates matching nodes (`nodes[].{screen,state|id,coverage}`) and edges (`edges[].{from,to,coverage}`). Anything else in the file is kept but ignored. Without it the map has no coverage and says so.
+- **Function Coverage**: when a run's `map.json` is uploaded, the newest one annotates matching nodes (`nodes[].{screen,state|id,coverage}`) and edges (`edges[].{from,to,coverage}`). Anything else in the file is kept but ignored. `hunt run --map` writes coverage as `service -> file -> functions` ([docs/mapping.md](mapping.md)); the page shows it as functions per service. Without it the map has no coverage and says so.
 
 ## The Run Overview
 
