@@ -2,10 +2,9 @@
 # flake output `.#hunt` into one self-extracting binary (no Nix needed on the
 # target) and uploads it as packages/generic/hunt/<version>/hunt-linux-amd64.
 # Keep `version` equal to the crates' version and the release tag.
-[project]
-# No update domain yet: installs do not self-update, so no channel pointer is
-# written (cram would otherwise fail the release with exit 42).
-website_optional = true
+# The release writes the channel pointers to slopkit/hunt-website, which serves
+# them at https://hunt.slopkit.dev/.well-known/cram (component inputs
+# `website_project` and `website_token` in .gitlab-ci.yml).
 
 [[app]]
 name     = "hunt"
