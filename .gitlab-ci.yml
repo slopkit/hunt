@@ -63,7 +63,16 @@ npm:publish:
     - |
       registry="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/npm/"
       printf '@slopkit:registry=%s\n//%s:_authToken=%s\n' "$registry" "${registry#*://}" "$CI_JOB_TOKEN" > .npmrc
-    - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c sh -c 'npm ci --no-audit --no-fund && npm publish'
+    # A moved tag re-runs the release: skip the publish when this version is
+    # already in the registry, since npm never overwrites a version.
+    - |
+      nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c sh -c '
+        version="$(node -p "require(\"./package.json\").version")"
+        if npm view "@slopkit/hunt@$version" version >/dev/null 2>&1; then
+          echo "@slopkit/hunt@$version is already published; skipping"
+        else
+          npm ci --no-audit --no-fund && npm publish
+        fi'
 
 catalog:release:
   stage: release
