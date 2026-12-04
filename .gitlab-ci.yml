@@ -22,6 +22,8 @@ include:
     inputs:
       app: hunt
       config: cram.toml
+      website_project: slopkit/hunt-website
+      website_token: CRAM_WEBSITE_TOKEN
 
 test:
   stage: test
