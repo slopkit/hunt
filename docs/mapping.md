@@ -49,5 +49,5 @@ Without `hunt.run` in `keys`, Hunt filters by Scenario and Step only and rat sum
 
 - **Nodes** are the Screens and Screen States Steps declared with `ctx.screen`, named `Screen` or `Screen · State`.
 - **Edges** are the Steps between two Screens of a Scenario (`from` is `null` for its first Screen). `steps` lists the Steps since the previous Screen, the last one reaching `to`. An edge's and a node's `coverage` is the merge of those Steps' coverage, with counts summed.
-- **Coverage** is `service → file → functions`. A file a Sensor can only report whole (Bun) has `"granularity": "script"` and no functions.
+- **Coverage** is `service → file → functions`. A file a Sensor can only report whole (on Bun: JSX/TSX files and files loaded before the preload) has `"granularity": "script"` and no functions.
 - Steps that were skipped are not asked about. Steps with no product request, or a product without a Sensor, have empty coverage; the summary line warns when nothing at all was found.
