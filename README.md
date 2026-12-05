@@ -8,6 +8,8 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Develop
 
 Early. Implemented so far (see `PLAN.md` in the stack):
 
+- `hunt init`: asks about the project (Step Host runtime, Features directory, Step glob, optional Hosted Service) and writes a `hunt.toml`; `--yes` takes the defaults.
+- `hunt create scenario <name>` / `hunt create step <name>`: writes a new `.feature` file with one Scenario, or a new Step definition file. `<name>` may be a path, so `auth/login` writes `features/auth/login.feature` and `steps/auth/login.ts` using the paths in `hunt.toml`. `--force` overwrites.
 - `hunt list [--tags EXPR]`: Features, Scenarios (Backgrounds, Rules, Outlines expanded) and Steps from `.feature` files.
 - `hunt steps`: the Step definitions a Step Host loads.
 - `hunt run [--tags EXPR] [--workers N] [--format text|json|message] [--messages FILE]`: runs Scenarios through Step Hosts ([protocol](docs/step-host-protocol.md)). With `--workers N` (or `workers` in `hunt.toml`) N Step Host processes run Scenarios in parallel; Scenarios tagged `@controlled` run alone. Results print as one block per Scenario, in Scenario order. `--format message` / `--messages FILE` write Cucumber Messages ([docs/runner.md](docs/runner.md), `scripts/test-runner.sh`).

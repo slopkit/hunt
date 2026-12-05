@@ -155,7 +155,7 @@ impl Config {
                 return Self::read(&path);
             }
         }
-        bail!("no {FILE_NAME} in {} or its parents", dir.display())
+        bail!("no {FILE_NAME} in {} or its parents; run `hunt init` to create one", dir.display())
     }
 
     pub fn read(path: &Path) -> Result<Self> {
