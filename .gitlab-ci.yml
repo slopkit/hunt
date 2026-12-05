@@ -77,9 +77,11 @@ catalog:release:
   release:
     tag_name: $CI_COMMIT_TAG
     name: hunt $CI_COMMIT_TAG
+    # The runner passes the description through a shell, so backticks are
+    # escaped; unescaped, they ran as commands and left the names out.
     description: |
-      The `hunt` CLI, the `@slopkit/hunt` SDK and the `hunt` CI/CD component, version $CI_COMMIT_TAG.
-      Component: `include: component: $CI_SERVER_FQDN/slopkit/hunt/hunt@$CI_COMMIT_TAG` (see docs/ci.md).
+      The \`hunt\` CLI, the \`@slopkit/hunt\` SDK and the \`hunt\` CI/CD component, version $CI_COMMIT_TAG.
+      Component: \`include: component: $CI_SERVER_FQDN/slopkit/hunt/hunt@$CI_COMMIT_TAG\` (see docs/ci.md).
     assets:
       links:
         - name: hunt-linux-amd64
