@@ -1,7 +1,7 @@
 # The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
 # other repos (the Rig `hunt` layer) can build them from a checkout of this one
 # without evaluating its flake.
-{ lib, rustPlatform, buildNpmPackage }:
+{ lib, rustPlatform, buildNpmPackage, jq }:
 let
   root = ../.;
   # The Rust workspace only; examples, docs and scripts are not build inputs.
@@ -39,7 +39,14 @@ in
     pname = "slopkit-hunt-sdk";
     version = "0.1.0";
     src = root + "/packages/hunt";
-    npmDepsHash = "sha256-mWYedxCJpv5g4WgFMId+x1SUpXi5Jvvru/9sbR16agM=";
+    npmDepsHash = "sha256-OBsrMORP2caVDvUsyjRC1tMW6XGM01wiaUZx3Ysvr+I=";
+    # `npmDepsHash` covers package-lock.json, and that file states the package's own
+    # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
+    # build sees (the dependency fetch runs the same step), so a release does not change the hash.
+    postPatch = ''
+      ${lib.getExe jq} 'del(.version) | .packages |= with_entries(if (.key | test("(^|/)node_modules/")) then . else .value |= del(.version) end)' package-lock.json > package-lock.json.new
+      mv package-lock.json.new package-lock.json
+    '';
     buildPhase = "npm run build";
     installPhase = ''
       dest=$out/lib/node_modules/@slopkit/hunt
