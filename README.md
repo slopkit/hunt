@@ -42,6 +42,27 @@ $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its depe
 
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
 
+## Releasing
+
+A release is one manual pipeline run; nothing is edited by hand.
+
+1. Run a pipeline on `main` with `CRAM_BUMP_PART` set to `patch`, `minor` or `major`: Build → Pipelines → Run pipeline (branch `main`, variable `CRAM_BUMP_PART`), or `glab ci run -b main --variables CRAM_BUMP_PART:minor`.
+2. Play the manual `cram:bump` job in that pipeline.
+
+`cram:bump` (from the [`slopkit/cram` release component](https://gitlab.techtailors.net/slopkit/cram)) runs `cram bump hunt <part>`, which rewrites `version` in `cram.toml` and in every `version_files` entry together:
+
+- `Cargo.lock`
+- `crates/*/Cargo.toml`
+- `packages/hunt/package.json`
+- `packages/hunt/package-lock.json`
+- `nix/package.nix`
+
+It commits the result as `hunt X.Y.Z`, tags that commit `X.Y.Z` and pushes both to `main` with the `CRAM_PUSH_TOKEN` CI variable (a protected, masked project access token named `cram-bump`, role Maintainer, scope `write_repository`, expires 2027-12-01; create a new one before then). If any listed file does not carry the current version, the bump writes nothing and the job lists the offenders.
+
+The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check hunt --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `hunt` binary, `npm:publish` pushes `@slopkit/hunt` to the npm registry (once `cram:release` has passed its check; it skips a version that is already published) and `catalog:release` creates the GitLab Release that publishes `templates/` to the CI/CD Catalog. `nix/package.nix` strips the project's own version from `packages/hunt/package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change.
+
+To add a file that carries the release version, list it in `version_files` in [`cram.toml`](cram.toml). To check locally: `cram bump hunt patch` then `git diff`, and `cram version check hunt`.
+
 ## Try it
 
 ```console

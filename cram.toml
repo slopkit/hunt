@@ -1,7 +1,8 @@
 # cram release manifest. On a tag, the slopkit/cram/release component packs the
 # flake output `.#hunt` into one self-extracting binary (no Nix needed on the
 # target) and uploads it as packages/generic/hunt/<version>/hunt-linux-amd64.
-# Keep `version` equal to the crates' version and the release tag.
+# `version` is the source of truth: a release is `cram bump` (the manual `cram:bump` job),
+# which rewrites it and every file in `version_files` together and tags the commit.
 # The release writes the channel pointers to slopkit/hunt-website, which serves
 # them at https://hunt.slopkit.dev/.well-known/cram (component inputs
 # `website_project` and `website_token` in .gitlab-ci.yml).
@@ -13,3 +14,10 @@ domain   = "hunt.slopkit.dev"
 channels = ["stable"]
 flake    = ".#hunt"
 bin      = "bin/hunt"
+version_files = [
+  "Cargo.lock",
+  "crates/*/Cargo.toml",
+  "packages/hunt/package.json",
+  "packages/hunt/package-lock.json",
+  "nix/package.nix",
+]
