@@ -11,6 +11,7 @@ pub mod messages;
 pub mod protocol;
 pub mod report;
 pub mod runner;
+pub mod scaffold;
 pub mod select;
 pub mod services;
 pub mod snapshots;

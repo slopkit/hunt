@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use hunt_core::host::{CoreServices, StepHost};
 use hunt_core::services::HuntServices;
 use hunt_core::snapshots::{Snapshots, Update};
 use hunt_core::protocol::StepStatus;
+use hunt_core::scaffold;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
 use hunt_core::datasource::DataSources;
@@ -28,7 +29,7 @@ use hunt_core::{report, runner};
 #[derive(Parser)]
 #[command(name = "hunt", version)]
 struct Cli {
-    /// Directory containing hunt.toml (or a child of it).
+    /// Directory to work in; hunt.toml is searched in it and its parents.
     #[arg(long, short = 'C', global = true, default_value = ".")]
     dir: PathBuf,
 
@@ -49,6 +50,20 @@ enum Format {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a hunt.toml in the project, asking about the project first.
+    Init {
+        /// Accept every default without asking.
+        #[arg(long, short)]
+        yes: bool,
+        /// Overwrite an existing hunt.toml.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Create a Scenario (.feature file) or a Step definition file.
+    Create {
+        #[command(subcommand)]
+        what: CreateCommand,
+    },
     /// List Features, Scenarios and Steps.
     List {
         /// Only Scenarios matching this tag expression, e.g. "@smoke and not @slow".
@@ -147,6 +162,26 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum CreateCommand {
+    /// Write a new .feature file with one Scenario.
+    Scenario {
+        /// Scenario name, or a path under the features directory (auth/login).
+        name: String,
+        /// Overwrite the file if it exists.
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Write a new Step definition file under the steps directory.
+    Step {
+        /// Step file name, or a path under the steps directory (auth/login).
+        name: String,
+        /// Overwrite the file if it exists.
+        #[arg(long, short)]
+        force: bool,
+    },
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -160,6 +195,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
+    if let Command::Init { yes, force } = cli.command {
+        init(&cli.dir, yes, force)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Command::Serve(args) = cli.command {
         hunt_server::serve(args).await?;
         return Ok(ExitCode::SUCCESS);
@@ -169,6 +208,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         config.runtime = runtime.split_whitespace().map(String::from).collect();
     }
     match cli.command {
+        Command::Init { .. } => unreachable!("handled above"),
+        Command::Create { what } => {
+            match what {
+                CreateCommand::Scenario { name, force } => write_created(scaffold::scenario(&config, &name)?, force)?,
+                CreateCommand::Step { name, force } => write_created(scaffold::step(&config, &name)?, force)?,
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::List { tags, json } => {
             let scenarios = selected(&config, tags.as_deref())?;
             if json {
@@ -476,6 +523,87 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
     }
+}
+
+/// Writes `hunt.toml` in `dir`, asking about the project unless `yes`.
+fn init(dir: &Path, yes: bool, force: bool) -> Result<()> {
+    let dir = dir.canonicalize().with_context(|| format!("no such directory {}", dir.display()))?;
+    let path = dir.join(hunt_core::config::FILE_NAME);
+    if path.exists() && !force {
+        bail!("{} exists; pass --force to overwrite", path.display());
+    }
+
+    let defaults = scaffold::InitOptions::default();
+    let runtime = ask(
+        "Step Host runtime (node, bun, or \"deno run -A\")",
+        &defaults.runtime.join(" "),
+        yes,
+    )?;
+    let features = ask("Features directory", &defaults.features, yes)?;
+    let steps = ask("Step definition glob", &defaults.steps, yes)?;
+    let url = ask("Hosted Service URL (blank for none)", "", yes)?;
+    let server = if url.is_empty() {
+        None
+    } else {
+        let project = dir.file_name().and_then(|name| name.to_str()).unwrap_or("hunt");
+        let project = ask("Hosted Service project", project, yes)?;
+        Some(scaffold::ServerOption { url, project })
+    };
+    let runtime = runtime.split_whitespace().map(String::from).collect::<Vec<_>>();
+    if runtime.is_empty() {
+        bail!("the Step Host runtime is empty");
+    }
+    if features.is_empty() {
+        bail!("the Features directory is empty");
+    }
+    if steps.is_empty() {
+        bail!("the Step definition glob is empty");
+    }
+    let options = scaffold::InitOptions { runtime, features, steps, server };
+    std::fs::write(&path, scaffold::hunt_toml(&options))
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    println!("Created {}", shown(&path));
+    Ok(())
+}
+
+fn ask(label: &str, default: &str, yes: bool) -> Result<String> {
+    if yes {
+        return Ok(default.to_string());
+    }
+    if default.is_empty() {
+        print!("{label}: ");
+    } else {
+        print!("{label} [{default}]: ");
+    }
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let answer = answer.trim();
+    Ok(if answer.is_empty() { default.to_string() } else { answer.to_string() })
+}
+
+fn write_created(created: scaffold::Created, force: bool) -> Result<()> {
+    if created.path.exists() && !force {
+        bail!("{} exists; pass --force to overwrite", created.path.display());
+    }
+    if let Some(dir) = created.path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    std::fs::write(&created.path, created.contents)
+        .with_context(|| format!("cannot write {}", created.path.display()))?;
+    println!("Created {}", shown(&created.path));
+    Ok(())
+}
+
+/// The path relative to the current directory when it is below it.
+fn shown(path: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
 }
 
 /// Downloads Baseline images this machine lacks from the hosted service, so
