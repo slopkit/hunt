@@ -9,7 +9,7 @@
 
 [[app]]
 name     = "hunt"
-version  = "0.1.0"
+version  = "0.2.0"
 domain   = "hunt.slopkit.dev"
 channels = ["stable"]
 flake    = ".#hunt"

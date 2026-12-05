@@ -18,7 +18,7 @@ in
   # The CLI: `hunt run`, `hunt explore`, `hunt serve`, `hunt upload`...
   hunt = rustPlatform.buildRustPackage {
     pname = "hunt";
-    version = "0.1.0";
+    version = "0.2.0";
     src = rustSrc;
     cargoLock.lockFile = root + "/Cargo.lock";
     cargoBuildFlags = [ "--package" "hunt-cli" ];
@@ -37,7 +37,7 @@ in
   # symlink into a product's node_modules (or NODE_PATH) finds it.
   hunt-sdk = buildNpmPackage {
     pname = "slopkit-hunt-sdk";
-    version = "0.1.0";
+    version = "0.2.0";
     src = root + "/packages/hunt";
     npmDepsHash = "sha256-OBsrMORP2caVDvUsyjRC1tMW6XGM01wiaUZx3Ysvr+I=";
     # `npmDepsHash` covers package-lock.json, and that file states the package's own
