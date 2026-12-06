@@ -2,7 +2,7 @@
   "name": "@slopkit/hunt",
   "version": "0.2.0",
   "description": "Step definition SDK and Step Host for SlopKit Hunt",
-  "license": "MIT OR Apache-2.0",
+  "license": "EUPL-1.2",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

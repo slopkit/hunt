@@ -4,4 +4,4 @@ members = ["crates/hunt-core", "crates/hunt-cli", "crates/hunt-remote", "crates/
 
 [workspace.package]
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "EUPL-1.2"
