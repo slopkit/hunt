@@ -11,6 +11,7 @@
 stages:
   - test
   - release
+  - deploy
 
 workflow:
   rules:
@@ -28,6 +29,15 @@ default:
     when: [runner_system_failure, scheduler_failure]
 
 include:
+  # The hosted Hunt service at hunt-server.slopkit.dev (deploy/hunt-server/,
+  # docs/hosted.md). Production only, from main, when that directory changes.
+  - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
+    inputs:
+      deploy_nix: deploy/hunt-server/deploy.nix
+      push_root_domain: slopkit.dev
+      environment_name: hunt-server
+      environment_url: https://hunt-server.slopkit.dev
+      review: false
   - component: $CI_SERVER_FQDN/slopkit/cram/release@main
     inputs:
       app: hunt
@@ -54,3 +64,20 @@ test:
     - set -euo pipefail
     - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt .#hunt-sdk
     - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#devenv -c devenv shell -- cargo test --locked
+
+# Deploy the hosted service only when its image or settings change.
+deploy:
+  rules:
+    - if: $PUSH_JOBS_ENABLED == "false"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - deploy/hunt-server/**/*
+
+wait:
+  rules:
+    - if: $PUSH_JOBS_ENABLED == "false"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - deploy/hunt-server/**/*
