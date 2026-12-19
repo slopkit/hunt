@@ -65,19 +65,24 @@ test:
     - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt .#hunt-sdk
     - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#devenv -c devenv shell -- cargo test --locked
 
-# Deploy the hosted service only when its image or settings change.
-deploy:
+# Deploy the hosted service only when its image or settings change, or when a
+# pipeline on main is run with HUNT_SERVER_DEPLOY=1 (`glab ci run -b main
+# --variables HUNT_SERVER_DEPLOY:1`). `changes:` compares with the previous push
+# to main, so a deploy whose pipeline a newer push cancelled is not retried by
+# the next one: the jobs are not interruptible, and the variable redeploys.
+.hunt-server-rules:
   rules:
     - if: $PUSH_JOBS_ENABLED == "false"
       when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $HUNT_SERVER_DEPLOY == "1"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       changes:
         - deploy/hunt-server/**/*
 
+deploy:
+  interruptible: false
+  rules: !reference [.hunt-server-rules, rules]
+
 wait:
-  rules:
-    - if: $PUSH_JOBS_ENABLED == "false"
-      when: never
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
-      changes:
-        - deploy/hunt-server/**/*
+  interruptible: false
+  rules: !reference [.hunt-server-rules, rules]
