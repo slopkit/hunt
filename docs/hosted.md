@@ -22,6 +22,13 @@ hunt serve --data /var/lib/hunt --listen 0.0.0.0:7430 \
 
 Put it behind TLS. Back up the data directory (media is only ever added). One server process per data directory.
 
+## SlopKit's instance
+
+`https://hunt-server.slopkit.dev` runs `hunt serve` for SlopKit's own projects. It is `deploy/hunt-server/` in this repository, deployed with SlopKit Push from `main` when that directory changes: the released `hunt` binary named in its `Dockerfile` (bump `HUNT_VERSION` after a release), a 20 GiB volume at `/data`, and DejaVu Sans for the PNG Run Overview.
+
+- Projects are listed in `deploy/hunt-server/deploy.nix`, one per repository with a Hunt suite, named after the repository (`demos/api` is `demos-api`). A project missing from the list gets 401.
+- Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse a project at `https://hunt-server.slopkit.dev/p/<project>/?token=<viewer token>`.
+
 ## Connect a product
 
 ```toml
