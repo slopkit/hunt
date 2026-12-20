@@ -22,7 +22,7 @@ Then("the Account is on the paid plan", async (ctx) => {
 
 `ctx.db.query(sql, params?)` returns the rows as objects (Postgres encodes them as JSON: numbers, strings, booleans, `null`, nested JSON; timestamps are ISO strings). Parameters fill `$1`, `$2`... and are sent as text, so the server converts them to whatever type the query expects; write `$1::text::numeric` style casts only when the type cannot be inferred. `hunt db [name]` connects and checks the role without running Scenarios.
 
-The core runs the query, not the Step Host, so none of this depends on what a Step does. Postgres only for now. TLS is verified against the public roots plus `tls_ca_file`; use `sslmode=disable` in the URL for a local database without TLS.
+The core runs the query, not the Step Host, so none of this depends on what a Step does. Postgres only for now. TLS is verified against the operating system's trust store plus `tls_ca_file`; use `sslmode=disable` in the URL for a local database without TLS.
 
 ## Read-only, three ways
 

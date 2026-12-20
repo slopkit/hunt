@@ -230,6 +230,8 @@ fn telemetry_args(args: &[String]) -> Vec<String> {
 }
 
 fn main() -> ExitCode {
+    // rustls on ring for every HTTPS client (telemetry, hosted service, Postgres).
+    slopkit_analytics::ensure_crypto_provider();
     let cli = Cli::parse();
     let telemetry =
         CliTelemetry::new("hunt", env!("CARGO_PKG_VERSION"), ANALYTICS_WRITE_KEY);

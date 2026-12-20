@@ -9,7 +9,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 hunt-core = { version = "0.2.0", path = "../hunt-core" }
 hunt-remote = { version = "0.2.0", path = "../hunt-remote" }
 hunt-server = { version = "0.2.0", path = "../hunt-server" }
-slopkit-analytics = { git = "https://gitlab.techtailors.net/slopkit/analytics.git", rev = "86ea07a35ac448f7e4d6a29d684262c18480006b", features = ["cli"] }
+slopkit-analytics = { git = "https://gitlab.techtailors.net/slopkit/analytics.git", rev = "0fdc15dcfabe3183bbacf79993bd9753adf7a60b", features = ["cli"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["full"] }
 

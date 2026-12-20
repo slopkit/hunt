@@ -17,5 +17,8 @@ toml = "1.2.3"
 tokio-postgres = "0.7.18"
 tokio-postgres-rustls = "0.14.0"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "1"
+rustls-platform-verifier = "0.7"
+# HTTP to rat (Function Coverage). rustls on ring: `rustls-no-provider` keeps
+# aws-lc out; the provider is installed by `tls::ensure_crypto_provider`.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 bytes = "1"

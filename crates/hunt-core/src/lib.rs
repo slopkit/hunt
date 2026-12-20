@@ -17,4 +17,5 @@ pub mod services;
 pub mod snapshots;
 pub mod suite;
 pub mod tags;
+pub mod tls;
 pub mod trace;

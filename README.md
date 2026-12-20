@@ -29,7 +29,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 
 Each release (tag `X.Y.Z`) publishes:
 
-- `hunt-linux-amd64`, a [cram](https://gitlab.techtailors.net/slopkit/cram) self-extracting binary that runs on any x86-64 Linux without Nix: `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/X.Y.Z/hunt-linux-amd64`.
+- `hunt-linux-amd64`, a [cram](https://gitlab.techtailors.net/slopkit/cram) self-extracting binary that runs on any x86-64 Linux without Nix: `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/X.Y.Z/hunt-linux-amd64`. It checks HTTPS certificates (hosted service, Postgres data sources, telemetry) against the system's CA bundle, so the machine needs one (`ca-certificates` on Debian or Alpine, `cacert` in a Nix image; `SSL_CERT_FILE` points elsewhere).
 - `@slopkit/hunt` (the Step SDK) to this project's npm registry (see [docs/ci.md](docs/ci.md) for the `.npmrc` line).
 - The `hunt` CI/CD component in the catalog: `$CI_SERVER_FQDN/slopkit/hunt/hunt@X.Y.Z`.
 
