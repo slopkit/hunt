@@ -24,6 +24,7 @@ use hunt_core::mapping;
 use hunt_core::messages::MessageWriter;
 use hunt_core::runner::{RunOptions, ScenarioOutcome};
 use hunt_core::{report, runner};
+use slopkit_analytics::cli::{CliTelemetry, command_path};
 
 /// Hunt: end-to-end tests for deployed products.
 #[derive(Parser)]
@@ -129,6 +130,12 @@ enum Command {
     },
     /// Choose the Scenarios a code change can affect, for `hunt run --scenarios-from`. See docs/ci.md.
     Select(select_cmd::Args),
+    /// Show or change anonymous usage telemetry. See the README's Telemetry section.
+    Analytics {
+        /// Turn telemetry on or off; without it, print the current setting.
+        #[arg(value_parser = ["on", "off"])]
+        action: Option<String>,
+    },
     /// Run Scenarios.
     Run {
         #[arg(long, short)]
@@ -182,26 +189,85 @@ enum CreateCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(cli).await {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("hunt: {e:#}");
-            ExitCode::from(2)
+/// Public write key for the hosted SlopKit Analytics collector.
+const ANALYTICS_WRITE_KEY: &str = "sk_6740c26539eaf391f80516df050c67942dfa337077a076b1";
+
+/// Every command path telemetry may report. Arguments are never reported.
+const KNOWN_PATHS: &[&str] = &[
+    "init",
+    "create",
+    "create scenario",
+    "create step",
+    "list",
+    "steps",
+    "db",
+    "explore",
+    "serve",
+    "upload",
+    "select",
+    "run",
+];
+
+/// Global flags that take a value; they are dropped before the command path
+/// is looked up, so `hunt -C dir run` reports `run`.
+const VALUE_FLAGS: &[&str] = &["-C", "--dir", "--runtime"];
+
+/// `args` without the global flags and their values.
+fn telemetry_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let joined = arg.starts_with("--dir=")
+            || arg.starts_with("--runtime=")
+            || (arg.starts_with("-C") && arg.len() > 2);
+        if VALUE_FLAGS.contains(&arg.as_str()) {
+            iter.next();
+        } else if !joined {
+            out.push(arg.clone());
         }
     }
+    out
 }
 
-async fn run(cli: Cli) -> Result<ExitCode> {
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let telemetry =
+        CliTelemetry::new("hunt", env!("CARGO_PKG_VERSION"), ANALYTICS_WRITE_KEY);
+    if let Command::Analytics { action } = &cli.command {
+        return exit_code(telemetry.command(action.as_deref()));
+    }
+    let args = telemetry_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let command = command_path(&args, KNOWN_PATHS);
+    exit_code(telemetry.run(&args, &command, || {
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(runtime) => runtime,
+            Err(e) => {
+                eprintln!("hunt: cannot start the async runtime: {e}");
+                return 2;
+            }
+        };
+        match runtime.block_on(run(cli)) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("hunt: {e:#}");
+                2
+            }
+        }
+    }))
+}
+
+fn exit_code(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+async fn run(cli: Cli) -> Result<i32> {
     if let Command::Init { yes, force } = cli.command {
         init(&cli.dir, yes, force)?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(0);
     }
     if let Command::Serve(args) = cli.command {
         hunt_server::serve(args).await?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(0);
     }
     let mut config = Config::find(&cli.dir)?;
     if let Some(runtime) = &cli.runtime {
@@ -209,12 +275,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
     match cli.command {
         Command::Init { .. } => unreachable!("handled above"),
+        Command::Analytics { .. } => unreachable!("handled in main"),
         Command::Create { what } => {
             match what {
                 CreateCommand::Scenario { name, force } => write_created(scaffold::scenario(&config, &name)?, force)?,
                 CreateCommand::Step { name, force } => write_created(scaffold::step(&config, &name)?, force)?,
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::List { tags, json } => {
             let scenarios = selected(&config, tags.as_deref())?;
@@ -234,7 +301,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     }
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::Steps { json } => {
             let services = Arc::new(services(&config, "steps", Update::None)?);
@@ -249,7 +316,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             host.shutdown().await?;
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::Serve(_) => unreachable!("handled above"),
         Command::Upload { run, branch, commit, environment, messages, map, json } => {
@@ -292,7 +359,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 println!("Experience Map: {}", abs(&receipt.map_url));
                 println!("Markdown:      ![Run Overview]({})", abs(&receipt.overview_svg));
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::Db { name } => {
             let sources = DataSources::new(&config.data_sources)?;
@@ -313,7 +380,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     }
                 }
             }
-            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(if ok { 0 } else { 1 })
         }
         Command::Explore { steps, name, save, json } => {
             let input = if steps.is_empty() || steps == ["-"] {
@@ -361,11 +428,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 std::fs::write(path, explore::feature_text(&name, &lines, false))?;
                 eprintln!("hunt: saved the Steps as a Scenario in {}", path.display());
             }
-            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(if ok { 0 } else { 1 })
         }
         Command::Select(args) => {
             select_cmd::run(config, args).await?;
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::Run { tags, scenarios_from, json, format, messages, workers, update, ci, map } => {
             let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
@@ -520,7 +587,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     ));
                 }
             }
-            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(if ok { 0 } else { 1 })
         }
     }
 }
@@ -691,4 +758,40 @@ async fn start_host<S: CoreServices>(config: &Config, services: Arc<S>) -> Resul
     StepHost::start(&command, &config.root, &files, services)
         .await
         .context("starting the Step Host")
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn command_path_names_the_subcommand_never_its_arguments() {
+        let path = |words: &[&str]| command_path(&telemetry_args(&args(words)), KNOWN_PATHS);
+        assert_eq!(path(&["run", "--tags", "@smoke"]), "run");
+        assert_eq!(path(&["-C", "/secret/project", "run", "-j", "4"]), "run");
+        assert_eq!(path(&["--dir=/secret", "--runtime", "bun", "list", "--json"]), "list");
+        assert_eq!(path(&["-C/secret", "create", "scenario", "auth/login"]), "create scenario");
+        assert_eq!(path(&["explore", "When I sign up as \"Ada\""]), "explore");
+        assert_eq!(path(&["not-a-command"]), "");
+    }
+
+    #[test]
+    fn every_subcommand_is_a_known_path() {
+        use clap::CommandFactory;
+        for sub in Cli::command().get_subcommands() {
+            let name = sub.get_name();
+            if name == "analytics" || name == "help" {
+                continue;
+            }
+            assert!(KNOWN_PATHS.contains(&name), "{name} missing from KNOWN_PATHS");
+            for nested in sub.get_subcommands().filter(|s| s.get_name() != "help") {
+                let path = format!("{name} {}", nested.get_name());
+                assert!(KNOWN_PATHS.contains(&path.as_str()), "{path} missing from KNOWN_PATHS");
+            }
+        }
+    }
 }

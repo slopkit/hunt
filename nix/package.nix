@@ -1,7 +1,7 @@
 # The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
 # other repos (the Rig `hunt` layer) can build them from a checkout of this one
 # without evaluating its flake.
-{ lib, rustPlatform, buildNpmPackage, jq }:
+{ lib, rustPlatform, buildNpmPackage, jq, pkg-config, aws-lc }:
 let
   root = ../.;
   # The Rust workspace only; examples, docs and scripts are not build inputs.
@@ -20,8 +20,16 @@ in
     pname = "hunt";
     version = "0.2.0";
     src = rustSrc;
-    cargoLock.lockFile = root + "/Cargo.lock";
+    cargoLock = {
+      lockFile = root + "/Cargo.lock";
+      # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
+      outputHashes."slopkit-analytics-0.2.0" = "sha256-w8GvV1uW2EzX3vy4Meig1Y49NgWxzBvVACzT4Z7Oqro=";
+    };
     cargoBuildFlags = [ "--package" "hunt-cli" ];
+    # nixpkgs' rustPlatform makes aws-lc-sys (rustls, used by the telemetry
+    # client) link the system aws-lc instead of building its vendored copy.
+    nativeBuildInputs = [ pkg-config ];
+    buildInputs = [ aws-lc ];
     # The tests start Postgres, browsers and Step Hosts; run them in the dev
     # shell (`test`), not in the sandbox.
     doCheck = false;

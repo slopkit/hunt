@@ -44,6 +44,21 @@ $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its depe
 
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
 
+## Telemetry
+
+The `hunt` CLI sends anonymous usage telemetry to [SlopKit Analytics](https://analytics.slopkit.dev): one event per command. The first command that records prints a notice to stderr.
+
+- Collected: an anonymous installation ID, the command name (`run`, `create scenario`...), exit code, duration, hunt version, OS and architecture, and whether it ran in CI.
+- Never collected: arguments, paths, file contents, environment variables, tokens or secrets, user identity.
+
+Turn it off with any of:
+
+- `hunt analytics off` (writes `enabled = false` to `~/.config/hunt/analytics.toml`; `hunt analytics on` turns it back on, `hunt analytics` prints the setting)
+- `DO_NOT_TRACK=1`
+- `SLOPKIT_ANALYTICS=off`
+
+The dev shell and CI set `DO_NOT_TRACK=1`, so tests never send telemetry. `hunt serve` and `hunt-server` record nothing while serving; a `hunt serve` records one event when it exits.
+
 ## Releasing
 
 A release is one manual pipeline run; nothing is edited by hand.
