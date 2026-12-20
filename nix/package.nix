@@ -23,7 +23,7 @@ in
     cargoLock = {
       lockFile = root + "/Cargo.lock";
       # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
-      outputHashes."slopkit-analytics-0.3.0" = "sha256-VAQjdcwUf68yPNUncWU/3v6Pv26u7EBR/np78qaatFk=";
+      outputHashes."slopkit-analytics-0.3.0" = "sha256-77sCr3NR+OmorebRAmqw7CURmoGWhohATam8jEdLOjM=";
     };
     cargoBuildFlags = [ "--package" "hunt-cli" ];
     # The tests start Postgres, browsers and Step Hosts; run them in the dev
