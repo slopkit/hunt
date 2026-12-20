@@ -127,6 +127,20 @@ pub fn scenario(config: &Config, name: &str) -> Result<Created> {
     Ok(Created { path, contents })
 }
 
+/// A new Tape at `<tapes>/<name>.tape`: a VHS script with Hunt's expectations.
+pub fn tape(config: &Config, name: &str) -> Result<Created> {
+    let mut parts = name_parts(name)?;
+    strip_extension(&mut parts, "tape", name)?;
+    let (file, dirs) = parts.split_last().expect("a name has at least one part");
+    let mut path = config.tapes_path();
+    for dir in dirs {
+        path.push(dir);
+    }
+    path.push(format!("{file}.tape"));
+    let contents = hunt_terminal::tape::template(&humanized(file));
+    Ok(Created { path, contents })
+}
+
 /// A new Step definition file under the directory of the first `steps` glob.
 pub fn step(config: &Config, name: &str) -> Result<Created> {
     let mut parts = name_parts(name)?;

@@ -26,6 +26,7 @@ import { addStub, removeStubs, stubCalls } from "./stubs.js";
 import { makeClock, resetClock } from "./clock.js";
 import { makeExpect, makeScreen } from "./snapshot.js";
 import { makeBrowser } from "./browser.js";
+import { makeTerminal } from "./terminal.js";
 import { makeDb } from "./db.js";
 
 // Keep stdout clean for the protocol.
@@ -156,6 +157,9 @@ function makeContext(info: ScenarioInfo): Live {
       return callCore<T>(method, { scenarioId: info.id, ...(params as object) });
     },
     browser: makeBrowser((method, params) =>
+      callCore(method, { scenarioId: info.id, ...(params as object) }),
+    ),
+    terminal: makeTerminal((method, params) =>
       callCore(method, { scenarioId: info.id, ...(params as object) }),
     ),
     db: makeDb((method, params) =>

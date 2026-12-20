@@ -31,6 +31,12 @@
 //! [browser]                        # optional
 //! adapter = "agent-browser"
 //! args = ["--headed"]              # Browser Host and launch flags
+//!
+//! [terminal]                       # optional: Tapes (docs/terminal.md)
+//! tapes = "tapes"                  # directory of *.tape files
+//! outputs = ["mp4"]                # videos VHS renders when a Tape has no Output
+//! # workdir = "."                  # where the shell starts (default: the Tape's directory)
+//! # wait_secs = 15                 # timeout of the Wait inserted before expectations
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -74,6 +80,9 @@ pub struct Config {
     /// Mapping Runs (`hunt run --map`): where Function Coverage is read from.
     #[serde(default)]
     pub mapping: crate::mapping::MappingConfig,
+    /// Tapes: command-line programs driven by VHS (`hunt tape`).
+    #[serde(default)]
+    pub terminal: hunt_terminal::TerminalConfig,
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
@@ -168,6 +177,10 @@ impl Config {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         Ok(config)
+    }
+
+    pub fn tapes_path(&self) -> PathBuf {
+        self.root.join(&self.terminal.tapes)
     }
 
     pub fn features_path(&self) -> PathBuf {
