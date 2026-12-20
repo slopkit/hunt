@@ -75,7 +75,10 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
         c.at = rel(&c.at);
     }
     if !tape.expectations.is_empty() && tape.shell != "bash" {
-        bail!("{}: expectations need `Set Shell bash` (Hunt marks commands through bash's PS0 and PROMPT_COMMAND)", path.display());
+        bail!(
+            "{}: expectations need `Set Shell bash` (Hunt marks commands through bash's PS0 and PROMPT_COMMAND)",
+            path.display()
+        );
     }
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let dir = dir.canonicalize()?;
@@ -84,7 +87,12 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
     // Outputs: the Tape's own, or the configured defaults, all in `dir`.
     let mut outputs = tape.outputs.clone();
     if !outputs.iter().any(|o| !o.ends_with(".cast")) {
-        outputs.extend(config.outputs.iter().map(|ext| format!("{slug}.{}", ext.trim_start_matches('.'))));
+        outputs.extend(
+            config
+                .outputs
+                .iter()
+                .map(|ext| format!("{slug}.{}", ext.trim_start_matches('.'))),
+        );
     }
     let mut script = String::new();
     for o in outputs.iter().filter(|o| !o.ends_with(".cast")) {
@@ -94,7 +102,10 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
             bail!("VHS cannot write to a path with quotes: {shown}");
         }
         // Quoted: VHS would read an unquoted `/home/...` as a regex.
-        script.push_str(&format!("Output \"{shown}{}\"\n", if o.ends_with('/') { "/" } else { "" }));
+        script.push_str(&format!(
+            "Output \"{shown}{}\"\n",
+            if o.ends_with('/') { "/" } else { "" }
+        ));
     }
     for line in &tape.lines {
         script.push_str(&line.replace(tape::DIR, &dir.to_string_lossy()));
@@ -110,7 +121,8 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
     let exe = std::env::current_exe().context("cannot find the hunt binary")?;
     std::os::unix::fs::symlink(&exe, shim_dir.join(&tape.shell))?;
     let path_var = std::env::var("PATH").unwrap_or_default();
-    let real_shell = which(&tape.shell, &path_var).with_context(|| format!("{} is not on PATH", tape.shell))?;
+    let real_shell =
+        which(&tape.shell, &path_var).with_context(|| format!("{} is not on PATH", tape.shell))?;
     let raw_cast = shim_dir.join("raw.cast");
     let asciinema = resolve(&config.asciinema, &path_var)?;
     let settings = shim::Shim {
@@ -123,7 +135,10 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
 
     let workdir = match &config.workdir {
         Some(w) => root.join(w),
-        None => path.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf()),
+        None => path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| root.to_path_buf()),
     };
     let vhs = resolve(&config.vhs, &path_var)?;
     let mut cmd = Command::new(&vhs[0]);
@@ -136,13 +151,19 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = cmd.spawn().with_context(|| format!("cannot start {}", vhs.join(" ")))?;
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("cannot start {}", vhs.join(" ")))?;
     let limit = Duration::from_secs(config.timeout_secs);
     let mut error = match tokio::time::timeout(limit, child.wait_with_output()).await {
-        Err(_) => Some(format!("VHS did not finish within {}s", config.timeout_secs)),
+        Err(_) => Some(format!(
+            "VHS did not finish within {}s",
+            config.timeout_secs
+        )),
         Ok(Err(e)) => Some(format!("VHS failed: {e}")),
         Ok(Ok(out)) if !out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+            let text = String::from_utf8_lossy(&out.stderr).to_string()
+                + &String::from_utf8_lossy(&out.stdout);
             let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
             let tail = tail[tail.len().saturating_sub(4)..].join("\n");
             Some(format!("VHS failed ({}): {tail}", out.status))
@@ -262,7 +283,10 @@ fn check(tape: &Tape, recorded: &[Recorded]) -> Vec<ExpectationResult> {
             let r = recorded.get(e.command);
             let (passed, message) = match (r, &e.kind) {
                 (None, _) => (false, Some(format!("`{label}` is not in the recording"))),
-                (Some(r), _) if r.end.is_none() => (false, Some(format!("`{label}` had not finished when the Tape ended"))),
+                (Some(r), _) if r.end.is_none() => (
+                    false,
+                    Some(format!("`{label}` had not finished when the Tape ended")),
+                ),
                 (Some(r), ExpectKind::Exit { code }) => match r.exit {
                     Some(x) if x == *code => (true, None),
                     Some(x) => (false, Some(format!("exited {x}"))),
@@ -322,5 +346,10 @@ pub(crate) fn which(program: &str, path: &str) -> Option<PathBuf> {
     }
     std::env::split_paths(path)
         .map(|d| d.join(program))
-        .find(|p| p.is_file() && std::fs::metadata(p).is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0))
+        .find(|p| {
+            p.is_file()
+                && std::fs::metadata(p).is_ok_and(|m| {
+                    std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0
+                })
+        })
 }

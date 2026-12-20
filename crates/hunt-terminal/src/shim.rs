@@ -18,7 +18,17 @@ use serde::{Deserialize, Serialize};
 pub const ENV: &str = "HUNT_TAPE_SHIM";
 
 /// Shells VHS can start.
-pub const SHELLS: &[&str] = &["bash", "zsh", "fish", "sh", "nu", "osh", "xonsh", "pwsh", "powershell"];
+pub const SHELLS: &[&str] = &[
+    "bash",
+    "zsh",
+    "fish",
+    "sh",
+    "nu",
+    "osh",
+    "xonsh",
+    "pwsh",
+    "powershell",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Shim {
@@ -49,7 +59,10 @@ pub fn run_if_shim() -> Option<String> {
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let err = shim.command(&name, &args).exec();
-    Some(format!("hunt: cannot start {}: {err}", shim.asciinema.join(" ")))
+    Some(format!(
+        "hunt: cannot start {}: {err}",
+        shim.asciinema.join(" ")
+    ))
 }
 
 impl Shim {
@@ -63,7 +76,10 @@ impl Shim {
         }
         if name == "bash" {
             vars.push(("PS0".into(), "\\e]133;C\\a".into()));
-            vars.push(("PROMPT_COMMAND".into(), "printf '\\033]133;D;%s\\007' \"$?\"".into()));
+            vars.push((
+                "PROMPT_COMMAND".into(),
+                "printf '\\033]133;D;%s\\007' \"$?\"".into(),
+            ));
         }
         vars.push(("PATH".into(), self.path.clone()));
         let mut line = String::new();

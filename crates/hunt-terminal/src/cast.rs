@@ -34,29 +34,40 @@ pub struct Event {
 impl Cast {
     /// Reads asciicast v2 or v3.
     pub fn parse(text: &str) -> Result<Cast> {
-        let mut lines = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+        let mut lines = text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
         let header: Value = serde_json::from_str(lines.next().context("empty recording")?)
             .context("the first line of a recording is its JSON header")?;
         let version = header.get("version").and_then(Value::as_u64).unwrap_or(0);
         let (width, height) = match version {
             2 => (header.get("width"), header.get("height")),
-            3 => (
-                header.pointer("/term/cols"),
-                header.pointer("/term/rows"),
-            ),
+            3 => (header.pointer("/term/cols"), header.pointer("/term/rows")),
             v => bail!("unsupported asciicast version {v}"),
         };
         let width = width.and_then(Value::as_u64).unwrap_or(80) as u32;
         let height = height.and_then(Value::as_u64).unwrap_or(24) as u32;
         let mut meta = header.as_object().cloned().unwrap_or_default();
-        for key in ["version", "width", "height", "term", "duration", "idle_time_limit", "command"] {
+        for key in [
+            "version",
+            "width",
+            "height",
+            "term",
+            "duration",
+            "idle_time_limit",
+            "command",
+        ] {
             meta.remove(key);
         }
         let mut events = Vec::new();
         let mut clock = 0.0;
         for (n, line) in lines.enumerate() {
-            let v: Value = serde_json::from_str(line).with_context(|| format!("event {} is not JSON", n + 1))?;
-            let (Some(t), Some(kind)) = (v.get(0).and_then(Value::as_f64), v.get(1).and_then(Value::as_str)) else {
+            let v: Value = serde_json::from_str(line)
+                .with_context(|| format!("event {} is not JSON", n + 1))?;
+            let (Some(t), Some(kind)) = (
+                v.get(0).and_then(Value::as_f64),
+                v.get(1).and_then(Value::as_str),
+            ) else {
                 bail!("event {} is not [time, type, data]", n + 1);
             };
             // v3 stores the interval since the previous event.
@@ -68,13 +79,26 @@ impl Cast {
             };
             let data = match v.get(2) {
                 Some(Value::String(s)) => s.clone(),
-                Some(Value::Object(o)) if kind == "m" => o.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                Some(Value::Object(o)) if kind == "m" => o
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 Some(other) => other.to_string(),
                 None => String::new(),
             };
-            events.push(Event { time, kind: kind.to_string(), data });
+            events.push(Event {
+                time,
+                kind: kind.to_string(),
+                data,
+            });
         }
-        Ok(Cast { width, height, meta, events })
+        Ok(Cast {
+            width,
+            height,
+            meta,
+            events,
+        })
     }
 
     /// Writes asciicast v2, which every player reads.
@@ -142,7 +166,14 @@ impl Cast {
     pub fn mark(&mut self, time: f64, label: &str) {
         // Before the events of the same moment: the marker names what follows.
         let at = self.events.partition_point(|e| e.time < time);
-        self.events.insert(at, Event { time, kind: "m".into(), data: label.into() });
+        self.events.insert(
+            at,
+            Event {
+                time,
+                kind: "m".into(),
+                data: label.into(),
+            },
+        );
     }
 
     /// All output, and the time each byte offset of it appeared.
@@ -173,9 +204,17 @@ impl Cast {
         while let Some(found) = stream.text[i..].find("\x1b]133;") {
             let at = i + found;
             let body_start = at + "\x1b]133;".len();
-            let Some(len) = stream.text[body_start..].find(['\x07', '\x1b']) else { break };
+            let Some(len) = stream.text[body_start..].find(['\x07', '\x1b']) else {
+                break;
+            };
             let body = &stream.text[body_start..body_start + len];
-            let end = body_start + len + if stream.text[body_start + len..].starts_with('\x07') { 1 } else { 2 };
+            let end = body_start
+                + len
+                + if stream.text[body_start + len..].starts_with('\x07') {
+                    1
+                } else {
+                    2
+                };
             let time = stream.time_at(at);
             if body == "C" {
                 open = Some((end, at, time));
@@ -232,7 +271,11 @@ fn label_at(markers: &[(f64, String)], time: f64) -> Option<String> {
 /// The command line as echoed, without the prompt in front of it.
 fn typed_command(echo: &str) -> String {
     let text = screen::render(echo);
-    let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
     // VHS's prompt is "> "; other prompts end in "$ " or "# ".
     for sep in ["> ", "$ ", "# ", "% "] {
         if let Some(i) = line.find(sep) {
@@ -250,18 +293,34 @@ struct Stream {
 impl Stream {
     fn time_at(&self, offset: usize) -> f64 {
         let i = self.starts.partition_point(|(o, _)| *o <= offset);
-        self.starts.get(i.saturating_sub(1)).map(|s| s.1).unwrap_or(0.0)
+        self.starts
+            .get(i.saturating_sub(1))
+            .map(|s| s.1)
+            .unwrap_or(0.0)
     }
 
     /// The visible characters printed in `[from, to)` with their times.
     fn timeline(&self, from: usize, to: usize) -> Vec<(f64, char)> {
         let mut out = Vec::new();
-        let mut k = self.starts.partition_point(|(o, _)| *o <= from).saturating_sub(1);
+        let mut k = self
+            .starts
+            .partition_point(|(o, _)| *o <= from)
+            .saturating_sub(1);
         while k < self.starts.len() && self.starts[k].0 < to {
             let (start, time) = self.starts[k];
-            let end = self.starts.get(k + 1).map(|s| s.0).unwrap_or(self.text.len()).min(to);
+            let end = self
+                .starts
+                .get(k + 1)
+                .map(|s| s.0)
+                .unwrap_or(self.text.len())
+                .min(to);
             let piece = &self.text[start.max(from)..end];
-            out.extend(screen::strip(piece).chars().filter(|c| !c.is_whitespace()).map(|c| (time, c)));
+            out.extend(
+                screen::strip(piece)
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .map(|c| (time, c)),
+            );
             k += 1;
         }
         out
@@ -322,7 +381,10 @@ mod tests {
         assert_eq!(cmds.len(), 3);
         assert_eq!(cmds[0].name, "echo hi");
         assert_eq!(cmds[0].output, "hi");
-        assert_eq!((cmds[0].start, cmds[0].end, cmds[0].exit), (0.5, Some(0.6), Some(0)));
+        assert_eq!(
+            (cmds[0].start, cmds[0].end, cmds[0].exit),
+            (0.5, Some(0.6), Some(0))
+        );
         assert_eq!(cmds[1].exit, Some(1));
         assert_eq!(cmds[1].typed_at, 0.6);
         assert_eq!(cmds[2].end, None);

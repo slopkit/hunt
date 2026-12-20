@@ -125,7 +125,13 @@ pub fn discover(path: &Path) -> Result<Vec<PathBuf>> {
 pub fn slug(s: &str) -> String {
     let s = s
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .split('-')
         .filter(|p| !p.is_empty())
@@ -149,7 +155,10 @@ pub fn tapes(roots: &[PathBuf]) -> Result<Vec<PathBuf>> {
 /// Where a run puts one Tape's files: `<run_dir>/<tape path under tapes_root>`,
 /// with `/` written as `__` so nested Tapes stay one directory deep.
 pub fn tape_dir(run_dir: &Path, tapes_root: &Path, tape: &Path) -> PathBuf {
-    let rel = tape.strip_prefix(tapes_root).unwrap_or(tape).with_extension("");
+    let rel = tape
+        .strip_prefix(tapes_root)
+        .unwrap_or(tape)
+        .with_extension("");
     run_dir.join(rel.to_string_lossy().replace('/', "__"))
 }
 
@@ -175,7 +184,8 @@ pub fn find_recording(artifacts: Option<&Path>, arg: &str) -> Result<PathBuf> {
 /// Default directory of a comparison: `<base>/compare/<before>-vs-<after>`.
 pub fn compare_dir(base: &Path, before: &str, after: &str) -> PathBuf {
     let name = |s: &str| s.trim_end_matches(".cast").replace(['/', '.'], "-");
-    base.join("compare").join(format!("{}-vs-{}", name(before), name(after)))
+    base.join("compare")
+        .join(format!("{}-vs-{}", name(before), name(after)))
 }
 
 /// A Tape's commands and expectations as text, for `hunt tape list`.
@@ -184,7 +194,12 @@ pub fn listing(tape: &tape::Tape, shown: impl Fn(&Path) -> String) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Tape: {}", shown(&tape.path));
     for c in &tape.commands {
-        let _ = writeln!(out, "  $ {}{}", c.label(), if c.hidden { "  (hidden)" } else { "" });
+        let _ = writeln!(
+            out,
+            "  $ {}{}",
+            c.label(),
+            if c.hidden { "  (hidden)" } else { "" }
+        );
         for e in tape.expectations.iter().filter(|e| e.command == c.index) {
             let _ = writeln!(out, "      {}", e.kind);
         }
@@ -212,7 +227,9 @@ pub fn compare_report(c: &Compared, shown: impl Fn(&Path) -> String) -> String {
         Some(s) => format!(
             "exit {}, {}",
             s.exit.map(|e| e.to_string()).unwrap_or_else(|| "—".into()),
-            s.duration().map(|d| format!("{d:.1} s")).unwrap_or_else(|| "—".into())
+            s.duration()
+                .map(|d| format!("{d:.1} s"))
+                .unwrap_or_else(|| "—".into())
         ),
         None => "not run".into(),
     };
@@ -223,9 +240,21 @@ pub fn compare_report(c: &Compared, shown: impl Fn(&Path) -> String) -> String {
             Status::OnlyBefore => "−",
             Status::OnlyAfter => "+",
         };
-        let _ = writeln!(out, "{mark} {:>7.1} s  $ {}   [{} | {}]", r.at, r.command, took(&r.before), took(&r.after));
+        let _ = writeln!(
+            out,
+            "{mark} {:>7.1} s  $ {}   [{} | {}]",
+            r.at,
+            r.command,
+            took(&r.before),
+            took(&r.after)
+        );
         if r.status != Status::Same {
-            let _ = writeln!(out, "              jump: {}#t={:.2}", shown(&c.page), r.diverges_at.unwrap_or(r.at));
+            let _ = writeln!(
+                out,
+                "              jump: {}#t={:.2}",
+                shown(&c.page),
+                r.diverges_at.unwrap_or(r.at)
+            );
         }
     }
     let _ = writeln!(
@@ -287,8 +316,10 @@ pub async fn compare(
     video: bool,
 ) -> Result<Compared> {
     let read = |p: &Path| -> Result<Cast> {
-        let text = std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?;
-        let mut c = Cast::parse(&text).with_context(|| format!("{} is not an asciicast recording", p.display()))?;
+        let text =
+            std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?;
+        let mut c = Cast::parse(&text)
+            .with_context(|| format!("{} is not an asciicast recording", p.display()))?;
         c.settle_size();
         Ok(c)
     };
@@ -304,9 +335,22 @@ pub async fn compare(
         None
     };
     let page = dir.join("index.html");
-    std::fs::write(&page, html::comparison(&comparison, labels, video.as_deref())?)?;
-    std::fs::write(dir.join("comparison.json"), serde_json::to_string_pretty(&comparison)?)?;
-    Ok(Compared { comparison, dir: dir.to_path_buf(), page, before: before_path, after: after_path, video })
+    std::fs::write(
+        &page,
+        html::comparison(&comparison, labels, video.as_deref())?,
+    )?;
+    std::fs::write(
+        dir.join("comparison.json"),
+        serde_json::to_string_pretty(&comparison)?,
+    )?;
+    Ok(Compared {
+        comparison,
+        dir: dir.to_path_buf(),
+        page,
+        before: before_path,
+        after: after_path,
+        video,
+    })
 }
 
 /// Renders both aligned recordings with agg at one size and puts them next to
@@ -319,7 +363,14 @@ async fn side_by_side(config: &TerminalConfig, c: &Comparison, dir: &Path) -> Re
         cmd.args(&config.agg[1..])
             .args(["--quiet", "--cols", &cols, "--rows", &rows])
             // The recordings are aligned in time: never shorten pauses.
-            .args(["--idle-time-limit", "100000", "--last-frame-duration", "0", "--fps-cap", "15"])
+            .args([
+                "--idle-time-limit",
+                "100000",
+                "--last-frame-duration",
+                "0",
+                "--fps-cap",
+                "15",
+            ])
             .arg(dir.join(format!("{side}.cast")))
             .arg(dir.join(format!("{side}.gif")));
         run_tool(cmd, "agg").await?;
@@ -353,7 +404,10 @@ async fn run_tool(mut cmd: tokio::process::Command, name: &str) -> Result<()> {
         .await
         .with_context(|| format!("cannot start {name} (is it on PATH?)"))?;
     if !out.status.success() {
-        bail!("{name} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "{name} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
@@ -363,12 +417,28 @@ pub fn report(run: &TapeRun, shown: impl Fn(&Path) -> String) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let mark = |ok: bool| if ok { "✓" } else { "✗" };
-    let _ = writeln!(out, "{} {}  ({:.1} s)", mark(run.passed), shown(&run.tape), run.duration_ms / 1000.0);
+    let _ = writeln!(
+        out,
+        "{} {}  ({:.1} s)",
+        mark(run.passed),
+        shown(&run.tape),
+        run.duration_ms / 1000.0
+    );
     for c in run.commands.iter().filter(|c| !c.hidden) {
-        let checks: Vec<_> = run.expectations.iter().filter(|e| e.command == c.index).collect();
+        let checks: Vec<_> = run
+            .expectations
+            .iter()
+            .filter(|e| e.command == c.index)
+            .collect();
         let ok = checks.iter().all(|e| e.passed);
-        let exit = c.exit.map(|e| format!("exit {e}")).unwrap_or_else(|| "no exit".into());
-        let took = c.duration.map(|d| format!("{d:.1} s")).unwrap_or_else(|| "—".into());
+        let exit = c
+            .exit
+            .map(|e| format!("exit {e}"))
+            .unwrap_or_else(|| "no exit".into());
+        let took = c
+            .duration
+            .map(|d| format!("{d:.1} s"))
+            .unwrap_or_else(|| "—".into());
         let _ = writeln!(out, "    {} $ {}  ({exit}, {took})", mark(ok), c.command);
         for e in checks {
             let _ = writeln!(out, "        {} {}", mark(e.passed), e.expectation);
@@ -405,7 +475,11 @@ mod tests {
     fn names_and_directories() {
         assert_eq!(slug("CLI: Download!"), "cli-download");
         assert_eq!(slug("…"), "tape");
-        let dir = tape_dir(Path::new("/r/tapes"), Path::new("/p/tapes"), Path::new("/p/tapes/cli/download.tape"));
+        let dir = tape_dir(
+            Path::new("/r/tapes"),
+            Path::new("/p/tapes"),
+            Path::new("/p/tapes/cli/download.tape"),
+        );
         assert_eq!(dir, Path::new("/r/tapes/cli__download"));
         assert_eq!(
             compare_dir(Path::new("/a"), "1e6f/download", "x.cast"),
@@ -421,7 +495,10 @@ mod tests {
         std::fs::write(dir.join("download.cast"), "{}").unwrap();
         let found = find_recording(Some(&root), "abc/cli/download").unwrap();
         assert_eq!(found, dir.join("download.cast"));
-        assert_eq!(find_recording(None, dir.to_str().unwrap()).unwrap(), dir.join("download.cast"));
+        assert_eq!(
+            find_recording(None, dir.to_str().unwrap()).unwrap(),
+            dir.join("download.cast")
+        );
         assert!(find_recording(Some(&root), "abc/missing").is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }

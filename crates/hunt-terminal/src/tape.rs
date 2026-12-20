@@ -57,7 +57,9 @@ pub struct TapeCommand {
 
 impl TapeCommand {
     pub fn label(&self) -> String {
-        self.text.clone().unwrap_or_else(|| format!("command {}", self.index + 1))
+        self.text
+            .clone()
+            .unwrap_or_else(|| format!("command {}", self.index + 1))
     }
 }
 
@@ -193,7 +195,11 @@ impl Parser {
     fn finish(self, path: &Path) -> Tape {
         Tape {
             path: path.to_path_buf(),
-            name: path.file_stem().and_then(|s| s.to_str()).unwrap_or("tape").to_string(),
+            name: path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("tape")
+                .to_string(),
             lines: self.lines,
             outputs: self.outputs,
             shell: self.shell,
@@ -226,7 +232,10 @@ impl Parser {
         // `Type@100ms`, `Enter@1s`, `Wait+Screen@5s`: the command is the part
         // before `@` and `+` (except Ctrl+/Alt+/Shift+ key chords).
         let base = word.split('@').next().unwrap_or(word);
-        let command = if base.starts_with("Ctrl+") || base.starts_with("Alt+") || base.starts_with("Shift+") {
+        let command = if base.starts_with("Ctrl+")
+            || base.starts_with("Alt+")
+            || base.starts_with("Shift+")
+        {
             base
         } else {
             base.split('+').next().unwrap_or(base)
@@ -240,7 +249,11 @@ impl Parser {
                     .and_then(|n| n.to_str())
                     .context("Output needs a file name")?
                     .to_string();
-                let name = if file.ends_with('/') { format!("{name}/") } else { name };
+                let name = if file.ends_with('/') {
+                    format!("{name}/")
+                } else {
+                    name
+                };
                 self.outputs.push(name);
                 return Ok(());
             }
@@ -257,7 +270,10 @@ impl Parser {
             }
             "Screenshot" => {
                 let file = unquote(rest).context("Screenshot needs a path")?;
-                let name = Path::new(&file).file_name().and_then(|n| n.to_str()).context("Screenshot needs a file name")?;
+                let name = Path::new(&file)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .context("Screenshot needs a file name")?;
                 self.lines.push(format!("Screenshot \"{DIR}/{name}\""));
                 return Ok(());
             }
@@ -324,12 +340,16 @@ impl Parser {
                     b.truncate(cut);
                 }
             }
-            "Ctrl+L" | "Sleep" | "Require" | "Env" | "ScrollUp" | "ScrollDown" | "PageUp" | "PageDown" => {}
+            "Ctrl+L" | "Sleep" | "Require" | "Env" | "ScrollUp" | "ScrollDown" | "PageUp"
+            | "PageDown" => {}
             // Keys that move the cursor or complete: Hunt no longer knows the line.
-            "Tab" | "Up" | "Down" | "Left" | "Right" | "Escape" | "Delete" | "Insert" | "Home" | "End" => {
-                self.buffer = None
-            }
-            other if other.starts_with("Ctrl+") || other.starts_with("Alt+") || other.starts_with("Shift+") => {
+            "Tab" | "Up" | "Down" | "Left" | "Right" | "Escape" | "Delete" | "Insert" | "Home"
+            | "End" => self.buffer = None,
+            other
+                if other.starts_with("Ctrl+")
+                    || other.starts_with("Alt+")
+                    || other.starts_with("Shift+") =>
+            {
                 self.buffer = None
             }
             _ => {}
@@ -344,10 +364,17 @@ impl Parser {
         };
         let kind = match command {
             "ExpectExit" => ExpectKind::Exit {
-                code: rest.trim().parse().with_context(|| format!("ExpectExit needs a number, not {rest:?}"))?,
+                code: rest
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("ExpectExit needs a number, not {rest:?}"))?,
             },
-            "Expect" => ExpectKind::Output { pattern: pattern(rest)? },
-            _ => ExpectKind::NoOutput { pattern: pattern(rest)? },
+            "Expect" => ExpectKind::Output {
+                pattern: pattern(rest)?,
+            },
+            _ => ExpectKind::NoOutput {
+                pattern: pattern(rest)?,
+            },
         };
         if !self.waited && self.wait_secs > 0 {
             // The command must finish before the Tape goes on: wait for the prompt.
@@ -372,7 +399,10 @@ fn split_word(s: &str) -> (&str, &str) {
 
 /// A VHS repeat count (`Enter 3`), default 1.
 fn count(rest: &str) -> usize {
-    rest.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(1)
+    rest.split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
 }
 
 /// The string in `"..."`, `'...'` or `` `...` ``, or a bare word.
@@ -390,7 +420,8 @@ fn pattern(rest: &str) -> Result<Pattern> {
     let rest = rest.trim();
     if let Some(body) = rest.strip_prefix('/') {
         let end = body.rfind('/').context("a regex ends with /")?;
-        let re = Regex::new(&body[..end]).with_context(|| format!("invalid regex /{}/", &body[..end]))?;
+        let re = Regex::new(&body[..end])
+            .with_context(|| format!("invalid regex /{}/", &body[..end]))?;
         return Ok(Pattern::Regex(re));
     }
     let text = unquote(rest).context("Expect needs \"text\" or /regex/")?;
@@ -416,10 +447,18 @@ mod tests {
              Type 'rm out.txt'\nEnter 2\nWait\nExpectExit 0\n",
         );
         assert_eq!(t.outputs, ["demo.gif", "demo.cast"]);
-        let texts: Vec<_> = t.commands.iter().map(|c| (c.text.clone().unwrap(), c.hidden)).collect();
+        let texts: Vec<_> = t
+            .commands
+            .iter()
+            .map(|c| (c.text.clone().unwrap(), c.hidden))
+            .collect();
         assert_eq!(
             texts,
-            [("cd /tmp".to_string(), true), ("mycli --download".into(), false), ("rm out.txt".into(), false)]
+            [
+                ("cd /tmp".to_string(), true),
+                ("mycli --download".into(), false),
+                ("rm out.txt".into(), false)
+            ]
         );
         assert_eq!(t.expectations.len(), 4);
         assert_eq!(t.expectations[0].command, 1);
@@ -429,14 +468,23 @@ mod tests {
         let waits = t.lines.iter().filter(|l| l.starts_with("Wait")).count();
         assert_eq!(waits, 2);
         assert!(t.lines.iter().any(|l| l == "Wait@15s"));
-        assert!(!t.lines.iter().any(|l| l.contains("Expect") || l.starts_with("Output")));
+        assert!(
+            !t.lines
+                .iter()
+                .any(|l| l.contains("Expect") || l.starts_with("Output"))
+        );
     }
 
     #[test]
     fn editing_keys() {
-        let t = tape("Type \"echo helo\"\nBackspace 1\nType \"lo\"\nEnter\nType \"ls\"\nTab\nEnter\nType \"x\"\nCtrl+C\nType \"y\"\nEnter\n");
+        let t = tape(
+            "Type \"echo helo\"\nBackspace 1\nType \"lo\"\nEnter\nType \"ls\"\nTab\nEnter\nType \"x\"\nCtrl+C\nType \"y\"\nEnter\n",
+        );
         let texts: Vec<_> = t.commands.iter().map(|c| c.text.clone()).collect();
-        assert_eq!(texts, [Some("echo hello".to_string()), None, Some("y".into())]);
+        assert_eq!(
+            texts,
+            [Some("echo hello".to_string()), None, Some("y".into())]
+        );
     }
 
     #[test]

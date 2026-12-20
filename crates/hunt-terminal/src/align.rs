@@ -26,7 +26,11 @@ pub struct Comparison {
 impl Comparison {
     /// Times (on the shared timeline) where the recordings differ, in order.
     pub fn differences(&self) -> Vec<f64> {
-        self.rows.iter().filter(|r| r.status != Status::Same).map(|r| r.diverges_at.unwrap_or(r.at)).collect()
+        self.rows
+            .iter()
+            .filter(|r| r.status != Status::Same)
+            .map(|r| r.diverges_at.unwrap_or(r.at))
+            .collect()
     }
 }
 
@@ -64,7 +68,7 @@ pub fn compare(before: &Cast, after: &Cast) -> Comparison {
     // start and end of every paired command, the end of both recordings.
     let mut anchors: Vec<(f64, f64)> = vec![(0.0, 0.0)];
     let push = |x: f64, y: f64, anchors: &mut Vec<(f64, f64)>| {
-        let &(px, py) = anchors.last().unwrap();
+        let (px, py) = anchors.last().copied().unwrap_or((0.0, 0.0));
         if x >= px && y >= py {
             anchors.push((x, y));
         }
@@ -78,13 +82,20 @@ pub fn compare(before: &Cast, after: &Cast) -> Comparison {
     }
     push(before.duration(), after.duration(), &mut anchors);
     let mut shared = vec![0.0];
+    let mut total = 0.0;
     for w in anchors.windows(2) {
-        let step = (w[1].0 - w[0].0).max(w[1].1 - w[0].1);
-        shared.push(shared.last().unwrap() + step);
+        total += (w[1].0 - w[0].0).max(w[1].1 - w[0].1);
+        shared.push(total);
     }
-    let map_a = Retime { from: anchors.iter().map(|p| p.0).collect(), to: shared.clone() };
-    let map_b = Retime { from: anchors.iter().map(|p| p.1).collect(), to: shared.clone() };
-    let duration = *shared.last().unwrap();
+    let map_a = Retime {
+        from: anchors.iter().map(|p| p.0).collect(),
+        to: shared.clone(),
+    };
+    let map_b = Retime {
+        from: anchors.iter().map(|p| p.1).collect(),
+        to: shared.clone(),
+    };
+    let duration = total;
 
     let mut rows = Vec::new();
     let (mut i, mut j) = (0, 0);
@@ -121,7 +132,12 @@ pub fn compare(before: &Cast, after: &Cast) -> Comparison {
         before.mark(row.at, &label);
         after.mark(row.at, &label);
     }
-    Comparison { duration, rows, before, after }
+    Comparison {
+        duration,
+        rows,
+        before,
+        after,
+    }
 }
 
 fn pair_row(a: &Recorded, b: &Recorded, map_a: &Retime, map_b: &Retime) -> Row {
@@ -135,9 +151,18 @@ fn pair_row(a: &Recorded, b: &Recorded, map_a: &Retime, map_b: &Retime) -> Row {
     let diverges_at = (status == Status::Different).then(|| {
         if same_output {
             // Only the exit status differs: the moment the command ended.
-            return a.end.map(|e| map_a.map(e)).or(b.end.map(|e| map_b.map(e))).unwrap_or(at);
+            return a
+                .end
+                .map(|e| map_a.map(e))
+                .or(b.end.map(|e| map_b.map(e)))
+                .unwrap_or(at);
         }
-        let k = a.timeline.iter().zip(&b.timeline).take_while(|(x, y)| x.1 == y.1).count();
+        let k = a
+            .timeline
+            .iter()
+            .zip(&b.timeline)
+            .take_while(|(x, y)| x.1 == y.1)
+            .count();
         let ta = a.timeline.get(k).map(|t| map_a.map(t.0));
         let tb = b.timeline.get(k).map(|t| map_b.map(t.0));
         match (ta, tb) {
@@ -148,7 +173,14 @@ fn pair_row(a: &Recorded, b: &Recorded, map_a: &Retime, map_b: &Retime) -> Row {
             (None, None) => at,
         }
     });
-    Row { command: a.name.clone(), at, status, diverges_at, before: Some(a.clone()), after: Some(b.clone()) }
+    Row {
+        command: a.name.clone(),
+        at,
+        status,
+        diverges_at,
+        before: Some(a.clone()),
+        after: Some(b.clone()),
+    }
 }
 
 fn lone_row(r: &Recorded, map: &Retime, status: Status) -> Row {
@@ -157,7 +189,14 @@ fn lone_row(r: &Recorded, map: &Retime, status: Status) -> Row {
         Status::OnlyBefore => (Some(r.clone()), None),
         _ => (None, Some(r.clone())),
     };
-    Row { command: r.name.clone(), at, status, diverges_at: Some(at), before, after }
+    Row {
+        command: r.name.clone(),
+        at,
+        status,
+        diverges_at: Some(at),
+        before,
+        after,
+    }
 }
 
 /// Longest common subsequence of command names: the paired indices.
@@ -166,7 +205,11 @@ fn lcs(a: &[Recorded], b: &[Recorded]) -> Vec<(usize, usize)> {
     let mut len = vec![vec![0usize; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            len[i][j] = if a[i].name == b[j].name { len[i + 1][j + 1] + 1 } else { len[i + 1][j].max(len[i][j + 1]) };
+            len[i][j] = if a[i].name == b[j].name {
+                len[i + 1][j + 1] + 1
+            } else {
+                len[i + 1][j].max(len[i][j + 1])
+            };
         }
     }
     let (mut i, mut j, mut out) = (0, 0, Vec::new());
@@ -207,10 +250,17 @@ impl Retime {
             .events
             .iter()
             .filter(|e| e.kind != "m" && e.kind != "x")
-            .map(|e| Event { time: self.map(e.time), ..e.clone() })
+            .map(|e| Event {
+                time: self.map(e.time),
+                ..e.clone()
+            })
             .collect();
         // Both sides last as long as the shared timeline.
-        out.events.push(Event { time: duration, kind: "o".into(), data: String::new() });
+        out.events.push(Event {
+            time: duration,
+            kind: "o".into(),
+            data: String::new(),
+        });
         out
     }
 }
@@ -223,7 +273,11 @@ pub fn diff_lines<'a>(before: &'a str, after: &'a str) -> Vec<(char, &'a str)> {
     let mut len = vec![vec![0usize; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            len[i][j] = if a[i] == b[j] { len[i + 1][j + 1] + 1 } else { len[i + 1][j].max(len[i][j + 1]) };
+            len[i][j] = if a[i] == b[j] {
+                len[i + 1][j + 1] + 1
+            } else {
+                len[i + 1][j].max(len[i][j + 1])
+            };
         }
     }
     let (mut i, mut j, mut out) = (0, 0, Vec::new());
@@ -277,7 +331,11 @@ mod tests {
         assert_eq!(c.rows[1].command, "rm out.txt");
         assert!((c.rows[1].at - 7.0).abs() < 1e-9);
         let start = |cast: &Cast| {
-            cast.events.iter().find(|e| e.data.starts_with("rm out.txt")).unwrap().time
+            cast.events
+                .iter()
+                .find(|e| e.data.starts_with("rm out.txt"))
+                .unwrap()
+                .time
         };
         assert!((start(&c.before) - 7.0).abs() < 1e-9);
         assert!((start(&c.after) - 7.0).abs() < 1e-9);
@@ -304,7 +362,10 @@ mod tests {
         let after = Cast::parse(&text).unwrap();
         let c = compare(&before, &after);
         let statuses: Vec<_> = c.rows.iter().map(|r| r.status).collect();
-        assert_eq!(statuses, [Status::Same, Status::OnlyBefore, Status::OnlyAfter]);
+        assert_eq!(
+            statuses,
+            [Status::Same, Status::OnlyBefore, Status::OnlyAfter]
+        );
     }
 
     #[test]

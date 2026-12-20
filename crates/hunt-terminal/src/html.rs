@@ -11,8 +11,10 @@ use crate::align::{self, Comparison, Status};
 use crate::record::TapeRun;
 
 /// asciinema-player from jsDelivr, pinned.
-const PLAYER_JS: &str = "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.min.js";
-const PLAYER_CSS: &str = "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.css";
+const PLAYER_JS: &str =
+    "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.min.js";
+const PLAYER_CSS: &str =
+    "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.css";
 
 const STYLE: &str = r#"
 :root { --bg:#fbfaf8; --fg:#1d1c1a; --muted:#6b675f; --line:#e4e0d8; --panel:#fff; --ok:#1f7a3d; --bad:#b42318; --warn:#9a6700; --accent:#3d5afe; }
@@ -56,7 +58,10 @@ fn lines(text: &str) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// A JS string literal safe inside `<script>`.
@@ -87,12 +92,24 @@ fn head(title: &str) -> String {
 /// The page of one Tape run.
 pub fn recording(run: &TapeRun) -> Result<String> {
     let cast = match &run.cast {
-        Some(p) => std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?,
+        Some(p) => {
+            std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?
+        }
         None => String::new(),
     };
     let mut h = head(&format!("{} · Hunt Tape", run.name));
-    let status = if run.passed { "<span class='badge ok'>passed</span>" } else { "<span class='badge bad'>failed</span>" };
-    let _ = write!(h, "<h1>{} {status}</h1><p class=sub><code>{}</code> · {:.1} s</p>", esc(&run.name), esc(&run.tape.display().to_string()), run.duration_ms / 1000.0);
+    let status = if run.passed {
+        "<span class='badge ok'>passed</span>"
+    } else {
+        "<span class='badge bad'>failed</span>"
+    };
+    let _ = write!(
+        h,
+        "<h1>{} {status}</h1><p class=sub><code>{}</code> · {:.1} s</p>",
+        esc(&run.name),
+        esc(&run.tape.display().to_string()),
+        run.duration_ms / 1000.0
+    );
     if let Some(e) = &run.error {
         let _ = write!(h, "<div class=error><pre>{}</pre></div>", esc(e));
     }
@@ -102,7 +119,11 @@ pub fn recording(run: &TapeRun) -> Result<String> {
     if !failed.is_empty() {
         h.push_str("<h2>Failed expectations</h2><table><tr><th>Expectation</th><th>Command</th><th>Found</th><th></th></tr>");
         for e in failed {
-            let cmd = run.commands.get(e.command).map(|c| c.command.as_str()).unwrap_or("");
+            let cmd = run
+                .commands
+                .get(e.command)
+                .map(|c| c.command.as_str())
+                .unwrap_or("");
             let _ = write!(
                 h,
                 "<tr><td><code>{}</code><br><span class=muted>{}</span></td><td><code>{}</code></td><td><pre>{}</pre></td><td>{}</td></tr>",
@@ -110,7 +131,9 @@ pub fn recording(run: &TapeRun) -> Result<String> {
                 esc(&e.at),
                 esc(cmd),
                 esc(e.message.as_deref().unwrap_or("")),
-                e.time.map(|t| format!("<button onclick='jump({t})'>Jump</button>")).unwrap_or_default()
+                e.time
+                    .map(|t| format!("<button onclick='jump({t})'>Jump</button>"))
+                    .unwrap_or_default()
             );
         }
         h.push_str("</table>");
@@ -122,13 +145,24 @@ pub fn recording(run: &TapeRun) -> Result<String> {
             .expectations
             .iter()
             .filter(|e| e.command == c.index)
-            .map(|e| format!("<div class={}>{} <code>{}</code></div>", if e.passed { "ok" } else { "bad" }, if e.passed { "✓" } else { "✗" }, esc(&e.expectation)))
+            .map(|e| {
+                format!(
+                    "<div class={}>{} <code>{}</code></div>",
+                    if e.passed { "ok" } else { "bad" },
+                    if e.passed { "✓" } else { "✗" },
+                    esc(&e.expectation)
+                )
+            })
             .collect();
         let output = c.output.as_deref().unwrap_or("");
         let output = if output.is_empty() {
             "<span class=muted>(none)</span>".to_string()
         } else {
-            format!("<details><summary>{}</summary><pre>{}</pre></details>", lines(output), esc(output))
+            format!(
+                "<details><summary>{}</summary><pre>{}</pre></details>",
+                lines(output),
+                esc(output)
+            )
         };
         let _ = write!(
             h,
@@ -137,7 +171,11 @@ pub fn recording(run: &TapeRun) -> Result<String> {
             c.at.unwrap_or(0.0),
             c.index + 1,
             esc(&c.command),
-            if c.hidden { " <span class=muted>(hidden)</span>" } else { "" },
+            if c.hidden {
+                " <span class=muted>(hidden)</span>"
+            } else {
+                ""
+            },
             exit(c.exit),
             secs(c.duration),
             checks.join(""),
@@ -150,15 +188,29 @@ pub fn recording(run: &TapeRun) -> Result<String> {
     let mut media = String::new();
     let mut embed = String::new();
     for o in &run.outputs {
-        let Some(name) = o.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(name) = o.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
         match o.extension().and_then(|e| e.to_str()) {
             Some("mp4" | "webm") => {
-                let _ = write!(media, "<video src=\"{0}\" controls muted playsinline></video><p><a href=\"{0}\">{0}</a></p>", esc(name));
-                let _ = writeln!(embed, "<video src=\"{name}\" controls muted playsinline></video>");
+                let _ = write!(
+                    media,
+                    "<video src=\"{0}\" controls muted playsinline></video><p><a href=\"{0}\">{0}</a></p>",
+                    esc(name)
+                );
+                let _ = writeln!(
+                    embed,
+                    "<video src=\"{name}\" controls muted playsinline></video>"
+                );
                 let _ = writeln!(embed, "![{}]({name})", run.name);
             }
             Some("gif") => {
-                let _ = write!(media, "<img src=\"{0}\" alt=\"{1}\"><p><a href=\"{0}\">{0}</a></p>", esc(name), esc(&run.name));
+                let _ = write!(
+                    media,
+                    "<img src=\"{0}\" alt=\"{1}\"><p><a href=\"{0}\">{0}</a></p>",
+                    esc(name),
+                    esc(&run.name)
+                );
                 let _ = writeln!(embed, "![{}]({name})", run.name);
             }
             _ => {
@@ -166,8 +218,17 @@ pub fn recording(run: &TapeRun) -> Result<String> {
             }
         }
     }
-    if let Some(c) = run.cast.as_ref().and_then(|c| c.file_name()).and_then(|n| n.to_str()) {
-        let _ = write!(media, "<p>Recording: <a href=\"{0}\">{0}</a> (<code>asciinema play {0}</code>)</p>", esc(c));
+    if let Some(c) = run
+        .cast
+        .as_ref()
+        .and_then(|c| c.file_name())
+        .and_then(|n| n.to_str())
+    {
+        let _ = write!(
+            media,
+            "<p>Recording: <a href=\"{0}\">{0}</a> (<code>asciinema play {0}</code>)</p>",
+            esc(c)
+        );
         let _ = write!(
             embed,
             "<div id=\"cast\"></div>\n<link rel=\"stylesheet\" href=\"{PLAYER_CSS}\">\n<script src=\"{PLAYER_JS}\"></script>\n<script>AsciinemaPlayer.create(\"{c}\", document.getElementById(\"cast\"));</script>\n"
@@ -177,7 +238,11 @@ pub fn recording(run: &TapeRun) -> Result<String> {
         let _ = write!(h, "<h2>Videos and files</h2><div class=media>{media}</div>");
     }
     if !embed.is_empty() {
-        let _ = write!(h, "<h2>Embed</h2><textarea rows=8 readonly>{}</textarea>", esc(&embed));
+        let _ = write!(
+            h,
+            "<h2>Embed</h2><textarea rows=8 readonly>{}</textarea>",
+            esc(&embed)
+        );
     }
 
     let _ = write!(
@@ -194,7 +259,9 @@ const m = location.hash.match(/^#t=([\d.]+)/);
 if (m) jump(parseFloat(m[1]) + 0.5);
 </script></body></html>"#,
         cast = js_string(&cast)?,
-        end = crate::Cast::parse(&cast).map(|c| c.duration()).unwrap_or(0.0),
+        end = crate::Cast::parse(&cast)
+            .map(|c| c.duration())
+            .unwrap_or(0.0),
     );
     Ok(h)
 }
@@ -206,7 +273,11 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
     let summary = if differences.is_empty() {
         "<span class='badge ok'>no differences</span>".to_string()
     } else {
-        format!("<span class='badge bad'>{} difference{}</span>", differences.len(), if differences.len() == 1 { "" } else { "s" })
+        format!(
+            "<span class='badge bad'>{} difference{}</span>",
+            differences.len(),
+            if differences.len() == 1 { "" } else { "s" }
+        )
     };
     let _ = write!(
         h,
@@ -221,8 +292,16 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
             let t = r.diverges_at.unwrap_or(r.at);
             format!(
                 "<span class='tick{}' style='left:{:.3}%' title='{}'></span>",
-                if r.status == Status::Same { "" } else { " diff" },
-                if c.duration > 0.0 { t / c.duration * 100.0 } else { 0.0 },
+                if r.status == Status::Same {
+                    ""
+                } else {
+                    " diff"
+                },
+                if c.duration > 0.0 {
+                    t / c.duration * 100.0
+                } else {
+                    0.0
+                },
                 esc(&r.command)
             )
         })
@@ -240,10 +319,19 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
         esc(labels.1)
     );
     if let Some(v) = video.and_then(|v| v.file_name()).and_then(|n| n.to_str()) {
-        let _ = write!(h, "<p>Side-by-side video: <a href=\"{0}\">{0}</a></p>", esc(v));
+        let _ = write!(
+            h,
+            "<p>Side-by-side video: <a href=\"{0}\">{0}</a></p>",
+            esc(v)
+        );
     }
 
-    let _ = write!(h, "<h2>Commands</h2><table><tr><th></th><th>Command</th><th>{0} exit</th><th>{0} took</th><th>{1} exit</th><th>{1} took</th><th>Output</th></tr>", esc(labels.0), esc(labels.1));
+    let _ = write!(
+        h,
+        "<h2>Commands</h2><table><tr><th></th><th>Command</th><th>{0} exit</th><th>{0} took</th><th>{1} exit</th><th>{1} took</th><th>Output</th></tr>",
+        esc(labels.0),
+        esc(labels.1)
+    );
     for r in &c.rows {
         let mark = match r.status {
             Status::Same => "<span class=ok>=</span>",
@@ -253,13 +341,17 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
         };
         let side = |s: &Option<crate::cast::Recorded>| match s {
             Some(s) => (exit(s.exit), secs(s.duration())),
-            None => ("<span class=muted>not run</span>".to_string(), String::new()),
+            None => (
+                "<span class=muted>not run</span>".to_string(),
+                String::new(),
+            ),
         };
         let (ae, ad) = side(&r.before);
         let (be, bd) = side(&r.after);
         let output = match (&r.before, &r.after) {
             (Some(a), Some(b)) if a.output != b.output => {
-                let mut d = String::from("<details open><summary>differs</summary><pre class=diff>");
+                let mut d =
+                    String::from("<details open><summary>differs</summary><pre class=diff>");
                 for (k, line) in align::diff_lines(&a.output, &b.output) {
                     let class = match k {
                         '+' => "add",
@@ -272,7 +364,11 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
                 d
             }
             (Some(a), _) | (None, Some(a)) if !a.output.is_empty() => {
-                format!("<details><summary>{}</summary><pre>{}</pre></details>", lines(&a.output), esc(&a.output))
+                format!(
+                    "<details><summary>{}</summary><pre>{}</pre></details>",
+                    lines(&a.output),
+                    esc(&a.output)
+                )
             }
             _ => "<span class=muted>(none)</span>".into(),
         };
