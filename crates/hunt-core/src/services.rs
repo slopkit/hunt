@@ -19,6 +19,9 @@ pub struct HuntServices {
     pub browser: AgentBrowser,
     pub snapshots: Snapshots,
     pub data: DataSources,
+    /// Tapes a Step can play (`ctx.terminal.tape`): settings, hunt.toml's
+    /// directory, and the run's artifacts directory.
+    terminal: Option<(hunt_terminal::TerminalConfig, std::path::PathBuf, std::path::PathBuf)>,
     /// `ctx.log` lines by Scenario, printed with the Scenario's result so
     /// parallel Scenarios do not interleave.
     logs: Mutex<HashMap<String, Vec<LogLine>>>,
@@ -30,6 +33,13 @@ struct MatchParams {
     scenario_id: String,
     name: Option<String>,
     value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TapeParams {
+    scenario_id: String,
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -75,8 +85,38 @@ impl HuntServices {
             browser,
             snapshots,
             data,
+            terminal: None,
             logs: Mutex::default(),
         }
+    }
+
+    /// Lets Steps play Tapes, writing recordings under `artifacts`.
+    pub fn with_terminal(
+        mut self,
+        config: hunt_terminal::TerminalConfig,
+        root: std::path::PathBuf,
+        artifacts: std::path::PathBuf,
+    ) -> Self {
+        self.terminal = Some((config, root, artifacts));
+        self
+    }
+
+    /// `terminal.tape`: runs a Tape for a Step and returns its result.
+    async fn tape(&self, p: TapeParams) -> Result<Value, RpcError> {
+        let Some((config, root, artifacts)) = &self.terminal else {
+            return Err(failure("Tapes are not available here".into()));
+        };
+        let path = root.join(&p.path);
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("tape");
+        let step = self.snapshots.current_step(&p.scenario_id);
+        let dir = artifacts
+            .join(crate::browser::slug(&p.scenario_id))
+            .join("tapes")
+            .join(format!("{step:02}-{}", hunt_terminal::slug(name)));
+        let run = hunt_terminal::record::run(config, root, &path, &dir)
+            .await
+            .map_err(|e| failure(format!("{e:#}")))?;
+        serde_json::to_value(&run).map_err(|e| failure(e.to_string()))
     }
 
     /// The lines a Scenario logged, oldest first.
@@ -247,6 +287,7 @@ impl CoreServices for HuntServices {
             "snapshot.match" => self.match_text(params(params_value)?),
             "snapshot.inline" => self.match_inline(params(params_value)?),
             "screen.reached" => self.screen(params(params_value)?).await,
+            "terminal.tape" => self.tape(params(params_value)?).await,
             _ => {
                 crate::host::BasicServices
                     .handle(method, params_value)

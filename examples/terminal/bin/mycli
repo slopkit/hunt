@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# A stand-in command-line program for the Tape example. MYCLI_DELAY sets how
+# long each download step takes, MYCLI_GREETING what the file says, so two
+# runs can differ in speed and output.
+set -euo pipefail
+case "${1:-}" in
+  --download)
+    for p in 0 25 50 75 100; do
+      printf '\r\033[36mdownloading\033[0m [%-20s] %3d%%' "$(printf '#%.0s' $(seq 0 $((p / 5))) | cut -c2-)" "$p"
+      sleep "${MYCLI_DELAY:-0.3}"
+    done
+    printf '%s\n' "${MYCLI_GREETING:-hello from mycli}" > out.txt
+    printf '\nsaved out.txt (%d bytes)\n' "$(wc -c < out.txt)"
+    ;;
+  --version) echo "mycli 1.0.0" ;;
+  *) echo "mycli: unknown option ${1:-}" >&2; exit 2 ;;
+esac

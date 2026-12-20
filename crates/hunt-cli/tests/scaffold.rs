@@ -167,3 +167,20 @@ fn create_works_from_a_child_directory() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(project.dir().join("features/login.feature").exists());
 }
+
+#[test]
+fn create_tape_writes_a_listable_tape() {
+    let project = Project::new("tape");
+    project.init();
+
+    let out = project.run(&["create", "tape", "cli/hello"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let tape = std::fs::read_to_string(project.dir().join("tapes/cli/hello.tape")).unwrap();
+    assert!(tape.contains("Type \"echo hello\"\nEnter\nExpectExit 0\n"), "{tape}");
+
+    let listed = project.run(&["tape", "list"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let text = String::from_utf8_lossy(&listed.stdout);
+    assert!(text.contains("$ echo hello"), "{text}");
+    assert!(text.contains("Expect \"hello\""), "{text}");
+}

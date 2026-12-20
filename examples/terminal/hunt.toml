@@ -1,0 +1,9 @@
+features = "features"
+steps = ["steps/**/*.ts"]
+runtime = ["node"]
+
+# Tapes: `hunt tape run`, and `ctx.terminal.tape()` from Steps.
+[terminal]
+tapes = "tapes"
+outputs = ["mp4"]
+workdir = "."
