@@ -1,7 +1,6 @@
 //! `hunt tape`: Tapes and their Recordings, on top of `hunt-terminal`.
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -51,7 +50,7 @@ pub enum Command {
 }
 
 /// Runs `command`. `config` is hunt.toml, which only `compare` can do without.
-pub async fn run(dir: &Path, config: Result<Config>, command: Command) -> Result<ExitCode> {
+pub async fn run(dir: &Path, config: Result<Config>, command: Command) -> Result<i32> {
     match command {
         Command::Compare {
             before,
@@ -84,11 +83,7 @@ pub async fn run(dir: &Path, config: Result<Config>, command: Command) -> Result
                 print!("{}", hunt_terminal::compare_report(&compared, shown));
             }
             let differ = !compared.comparison.differences().is_empty();
-            Ok(if check && differ {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            })
+            Ok(if check && differ { 1 } else { 0 })
         }
         Command::List { tapes, json } => {
             let config = config?;
@@ -104,7 +99,7 @@ pub async fn run(dir: &Path, config: Result<Config>, command: Command) -> Result
             if json {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(0)
         }
         Command::Run { tapes, json } => {
             let config = config?;
@@ -137,11 +132,7 @@ pub async fn run(dir: &Path, config: Result<Config>, command: Command) -> Result
                     files.len()
                 );
             }
-            Ok(if failed == 0 {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
+            Ok(if failed == 0 { 0 } else { 1 })
         }
     }
 }

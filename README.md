@@ -30,7 +30,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 
 Each release (tag `X.Y.Z`) publishes:
 
-- `hunt-linux-amd64`, a [cram](https://gitlab.techtailors.net/slopkit/cram) self-extracting binary that runs on any x86-64 Linux without Nix: `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/X.Y.Z/hunt-linux-amd64`.
+- `hunt-linux-amd64`, a [cram](https://gitlab.techtailors.net/slopkit/cram) self-extracting binary that runs on any x86-64 Linux without Nix: `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/X.Y.Z/hunt-linux-amd64`. It checks HTTPS certificates (hosted service, Postgres data sources, telemetry) against the system's CA bundle, so the machine needs one (`ca-certificates` on Debian or Alpine, `cacert` in a Nix image; `SSL_CERT_FILE` points elsewhere).
 - `@slopkit/hunt` (the Step SDK) to this project's npm registry (see [docs/ci.md](docs/ci.md) for the `.npmrc` line).
 - The `hunt` CI/CD component in the catalog: `$CI_SERVER_FQDN/slopkit/hunt/hunt@X.Y.Z`.
 
@@ -44,6 +44,21 @@ $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its depe
 ```
 
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
+
+## Telemetry
+
+The `hunt` CLI sends anonymous usage telemetry to [SlopKit Analytics](https://analytics.slopkit.dev): one event per command. The first command that records prints a notice to stderr.
+
+- Collected: an anonymous installation ID, the command name (`run`, `create scenario`...), exit code, duration, hunt version, OS and architecture, and whether it ran in CI.
+- Never collected: arguments, paths, file contents, environment variables, tokens or secrets, user identity.
+
+Turn it off with any of:
+
+- `hunt analytics off` (writes `enabled = false` to `~/.config/hunt/analytics.toml`; `hunt analytics on` turns it back on, `hunt analytics` prints the setting)
+- `DO_NOT_TRACK=1`
+- `SLOPKIT_ANALYTICS=off`
+
+The dev shell and CI set `DO_NOT_TRACK=1`, so tests never send telemetry. `hunt serve` and `hunt-server` record nothing while serving; a `hunt serve` records one event when it exits.
 
 ## Releasing
 

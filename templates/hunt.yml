@@ -24,7 +24,7 @@ spec:
       description: "Where install_method=download fetches the hunt binary from. {version} is replaced."
       default: "$CI_API_V4_URL/projects/slopkit%2Fhunt/packages/generic/hunt/{version}/hunt-linux-amd64"
     image:
-      description: "Container image the jobs run in. It needs git, curl, sed, a JavaScript runtime for the Step Host and whatever your browser Adapter needs."
+      description: "Container image the jobs run in. It needs git, curl, sed, the system CA certificates (`ca-certificates`), a JavaScript runtime for the Step Host and whatever your browser Adapter needs."
       default: "node:24-bookworm"
     setup_command:
       description: "Shell run after hunt is installed, from project_dir: install Step dependencies and the browser (e.g. `npm ci && npx agent-browser install`)."

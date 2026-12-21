@@ -20,7 +20,11 @@ in
     pname = "hunt";
     version = "0.3.0";
     src = rustSrc;
-    cargoLock.lockFile = root + "/Cargo.lock";
+    cargoLock = {
+      lockFile = root + "/Cargo.lock";
+      # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
+      outputHashes."slopkit-analytics-0.3.0" = "sha256-77sCr3NR+OmorebRAmqw7CURmoGWhohATam8jEdLOjM=";
+    };
     cargoBuildFlags = [ "--package" "hunt-cli" ];
     # The tests start Postgres, browsers and Step Hosts; run them in the dev
     # shell (`test`), not in the sandbox.

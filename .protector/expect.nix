@@ -2,7 +2,6 @@
   violations = [
     { policy = "cargo-deny/unattributed"; subject = "Cargo.toml"; digest = "7a66012e15d88915be8235a7b3295bf67ad0622fdf664841b1804fbda5bd8118"; }
     { policy = "cargo-deny/vulnerability"; subject = "Cargo.toml"; digest = "7f3d20daed92a9f052113f5230cc090427a27c05a306a18c90e4adf03cbb63a9"; }
-    { policy = "cargo-machete/unused-dependency"; subject = "crates/hunt-core/Cargo.toml"; digest = "ffb7d9e2cf67cb2c9128e03eee23fe18058147d1bb1ada6981fd71644ade73ef"; }
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/datasource.rs"; digest = "ed07569e4ee5d6dbc37eca8b1a52a8dfa94ca4bd86e2356152c96444f6950d9d"; }
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/host.rs"; digest = "95980a3193773a4f2d78588cbaba1be4a1db9e44e62ae1f98feebc6ec234b8ce"; }
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/scaffold.rs"; digest = "ec925a904e0baba143702991fd0a2b4c6ce250474c65cda2b0936ca3b4ebc6e0"; }

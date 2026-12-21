@@ -14,8 +14,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 use crate::protocol::StepStatus;
 use crate::runner::ScenarioOutcome;
@@ -176,7 +174,8 @@ pub struct RatClient {
     host: String,
     port: u16,
     base: String,
-    authorization: Option<String>,
+    write_key: Option<String>,
+    http: reqwest::Client,
 }
 
 impl RatClient {
@@ -189,11 +188,19 @@ impl RatClient {
             Some((h, p)) => (h.to_string(), p.parse().with_context(|| format!("bad port in {url:?}"))?),
             None => (authority.to_string(), 80),
         };
+        crate::tls::ensure_crypto_provider();
+        // rat is asked directly: no proxy, no redirects.
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("cannot set up an HTTP client for rat")?;
         Ok(Self {
             host,
             port,
             base: format!("/{}", path.trim_matches('/')).replace("//", "/").trim_end_matches('/').to_string(),
-            authorization: write_key.map(|k| format!("Basic {}", base64(format!("{k}:").as_bytes()))),
+            write_key: write_key.map(str::to_string),
+            http,
         })
     }
 
@@ -212,66 +219,25 @@ impl RatClient {
     }
 
     async fn get(&self, path: &str) -> Result<String> {
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))
+        let mut request = self
+            .http
+            .get(format!("http://{}:{}{path}", self.host, self.port))
+            .header("accept", "application/json");
+        if let Some(key) = &self.write_key {
+            // rat takes the write key as the Basic auth user, with no password.
+            request = request.basic_auth(key, None::<&str>);
+        }
+        let reply = request
+            .send()
             .await
             .with_context(|| format!("cannot reach rat at {}:{}", self.host, self.port))?;
-        let auth = self.authorization.as_ref().map(|a| format!("Authorization: {a}\r\n")).unwrap_or_default();
-        let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {}:{}\r\n{auth}Accept: application/json\r\nConnection: close\r\n\r\n",
-            self.host, self.port
-        );
-        stream.write_all(request.as_bytes()).await?;
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).await?;
-        parse_response(&raw)
-    }
-}
-
-/// Status line, headers, then the body (plain or chunked).
-fn parse_response(raw: &[u8]) -> Result<String> {
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| anyhow!("rat sent an incomplete reply"))?;
-    let head = String::from_utf8_lossy(&raw[..split]).to_string();
-    let body = &raw[split + 4..];
-    let status: u16 = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| anyhow!("rat sent a malformed status line"))?;
-    let chunked = head.lines().any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
-    let body = if chunked { dechunk(body)? } else { body.to_vec() };
-    let text = String::from_utf8_lossy(&body).to_string();
-    match status {
-        200 => Ok(text),
-        401 | 403 => bail!("rat refused the request ({status}): set `write_key_env` under [mapping] to the name of the variable holding rat's write key"),
-        _ => bail!("rat answered {status}: {}", text.chars().take(200).collect::<String>()),
-    }
-}
-
-fn dechunk(mut body: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let eol = body
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or_else(|| anyhow!("bad chunked reply from rat"))?;
-        let size = std::str::from_utf8(&body[..eol])?.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size, 16).context("bad chunk size from rat")?;
-        body = &body[eol + 2..];
-        if size == 0 {
-            return Ok(out);
+        let status = reply.status().as_u16();
+        let text = reply.text().await.context("rat sent an incomplete reply")?;
+        match status {
+            200 => Ok(text),
+            401 | 403 => bail!("rat refused the request ({status}): set `write_key_env` under [mapping] to the name of the variable holding rat's write key"),
+            _ => bail!("rat answered {status}: {}", text.chars().take(200).collect::<String>()),
         }
-        if body.len() < size {
-            bail!("truncated chunked reply from rat");
-        }
-        out.extend_from_slice(&body[..size]);
-        body = body.get(size + 2..).unwrap_or(&[]);
     }
 }
 
@@ -282,22 +248,6 @@ fn url_encode(v: &str) -> String {
             out.push(b as char);
         } else {
             out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-fn base64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
         }
     }
     out
@@ -639,14 +589,66 @@ mod tests {
         assert_eq!(a.0["api"]["x.rs"].functions[0].count, 3.0);
     }
 
-    #[test]
-    fn chunked_and_plain_bodies() {
-        let plain = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
-        assert_eq!(parse_response(plain).unwrap(), "{}");
-        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n3\r\n\":1\r\n1\r\n}\r\n0\r\n\r\n";
-        assert_eq!(parse_response(chunked).unwrap(), "{\"a\":1}");
-        let denied = b"HTTP/1.1 401 Unauthorized\r\n\r\nno";
-        assert!(parse_response(denied).unwrap_err().to_string().contains("write_key_env"));
+    /// A one-shot HTTP server: answers the first request with `reply` and
+    /// hands back what it was sent.
+    async fn rat_replying(reply: &'static [u8]) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            stream.write_all(reply).await.unwrap();
+            stream.shutdown().await.unwrap();
+            String::from_utf8_lossy(&request).to_string()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn chunked_and_plain_bodies() {
+        let (url, _) = rat_replying(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}").await;
+        assert_eq!(RatClient::new(&url, None).unwrap().get("/").await.unwrap(), "{}");
+        let (url, _) = rat_replying(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n3\r\n\":1\r\n1\r\n}\r\n0\r\n\r\n",
+        )
+        .await;
+        assert_eq!(RatClient::new(&url, None).unwrap().get("/").await.unwrap(), "{\"a\":1}");
+        let (url, _) = rat_replying(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\n\r\nno").await;
+        let err = RatClient::new(&url, None).unwrap().get("/").await.unwrap_err();
+        assert!(err.to_string().contains("write_key_env"), "{err}");
+        let (url, _) = rat_replying(b"HTTP/1.1 302 Found\r\nlocation: /x\r\ncontent-length: 0\r\n\r\n").await;
+        let err = RatClient::new(&url, None).unwrap().get("/").await.unwrap_err();
+        assert_eq!(err.to_string(), "rat answered 302: ");
+    }
+
+    #[tokio::test]
+    async fn sends_the_write_key_as_basic_auth_and_encodes_filters() {
+        let (url, server) = rat_replying(b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"files\":[]}").await;
+        let rat = RatClient::new(&format!("{url}rat/"), Some("key")).unwrap();
+        rat.coverage(&[("request_key", "a b:1")]).await.unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("get /rat/v1/coverage?request_key=a%20b%3a1 http/1.1\r\n"), "{request}");
+        assert!(request.contains("\r\nauthorization: basic a2v5og==\r\n"), "{request}");
+        assert!(request.contains("\r\naccept: application/json\r\n"), "{request}");
+    }
+
+    #[tokio::test]
+    async fn unreachable_rat_names_the_address() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let rat = RatClient::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
+        let err = rat.coverage(&[]).await.unwrap_err();
+        assert_eq!(err.to_string(), format!("cannot reach rat at 127.0.0.1:{port}"));
     }
 
     #[test]
@@ -656,7 +658,6 @@ mod tests {
         let f = step_filters(&["hunt.scenario".into(), "hunt.step".into()], "r1", "a.feature:3", 2);
         assert_eq!(f[0].0, "scenario");
         assert_eq!(url_encode("a b:1"), "a%20b%3A1");
-        assert_eq!(base64(b"key:"), "a2V5Og==");
     }
 
     #[test]

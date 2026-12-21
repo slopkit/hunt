@@ -8,3 +8,4 @@ pub mod sync;
 pub mod wire;
 
 pub use client::Client;
+pub use hunt_core::tls::ensure_crypto_provider;

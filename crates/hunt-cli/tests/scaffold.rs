@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn hunt() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_hunt"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hunt"));
+    command.env("DO_NOT_TRACK", "1");
+    command
 }
 
 struct Project(PathBuf);

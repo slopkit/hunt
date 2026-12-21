@@ -9,6 +9,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    hunt_remote::ensure_crypto_provider();
     match hunt_server::serve(Cli::parse().serve).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

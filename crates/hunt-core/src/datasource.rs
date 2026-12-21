@@ -207,19 +207,27 @@ impl PostgresSource {
         pg.application_name("hunt");
         pg.connect_timeout(Duration::from_secs(10));
 
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        // The operating system's trust store, plus `tls_ca_file`.
+        let mut extra = Vec::new();
         if let Some(file) = &self.config.tls_ca_file {
             use rustls::pki_types::{CertificateDer, pem::PemObject};
             for cert in CertificateDer::pem_file_iter(file)
                 .with_context(|| format!("cannot read {}", file.display()))?
             {
-                roots.add(cert.with_context(|| format!("bad certificate in {}", file.display()))?)?;
+                extra.push(cert.with_context(|| format!("bad certificate in {}", file.display()))?);
             }
         }
+        crate::tls::ensure_crypto_provider();
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .cloned()
+            .context("no TLS crypto provider")?;
+        let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone())
+            .context("cannot load the system's TLS trust store")?;
         let tls = tokio_postgres_rustls::MakeRustlsConnect::new(
-            rustls::ClientConfig::builder()
-                .with_root_certificates(roots)
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(verifier))
                 .with_no_client_auth(),
         );
         let (client, connection) = pg
