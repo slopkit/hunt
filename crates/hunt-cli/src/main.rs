@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 mod select_cmd;
+mod tape_cmd;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hunt_core::config::Config;
@@ -136,6 +137,12 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
     },
+    /// Command-line programs: run Tapes (VHS scripts with expectations), and
+    /// compare two recordings side by side. See docs/terminal.md.
+    Tape {
+        #[command(subcommand)]
+        what: tape_cmd::Command,
+    },
     /// Run Scenarios.
     Run {
         #[arg(long, short)]
@@ -171,6 +178,13 @@ enum Command {
 
 #[derive(Subcommand)]
 enum CreateCommand {
+    /// Write a new .tape file under the Tapes directory.
+    Tape {
+        /// Tape name, or a path under the Tapes directory (cli/download).
+        name: String,
+        #[arg(long, short)]
+        force: bool,
+    },
     /// Write a new .feature file with one Scenario.
     Scenario {
         /// Scenario name, or a path under the features directory (auth/login).
@@ -198,6 +212,7 @@ const KNOWN_PATHS: &[&str] = &[
     "create",
     "create scenario",
     "create step",
+    "create tape",
     "list",
     "steps",
     "db",
@@ -205,6 +220,10 @@ const KNOWN_PATHS: &[&str] = &[
     "serve",
     "upload",
     "select",
+    "tape",
+    "tape run",
+    "tape list",
+    "tape compare",
     "run",
 ];
 
@@ -230,6 +249,11 @@ fn telemetry_args(args: &[String]) -> Vec<String> {
 }
 
 fn main() -> ExitCode {
+    // Inside a Tape run, VHS starts its shell through this binary.
+    if let Some(error) = hunt_terminal::shim::run_if_shim() {
+        eprintln!("{error}");
+        return ExitCode::from(127);
+    }
     // rustls on ring for every HTTPS client (telemetry, hosted service, Postgres).
     slopkit_analytics::ensure_crypto_provider();
     let cli = Cli::parse();
@@ -271,6 +295,10 @@ async fn run(cli: Cli) -> Result<i32> {
         hunt_server::serve(args).await?;
         return Ok(0);
     }
+    if let Command::Tape { what } = cli.command {
+        // Comparing recordings needs no hunt.toml; the other commands do.
+        return tape_cmd::run(&cli.dir, Config::find(&cli.dir), what).await;
+    }
     let mut config = Config::find(&cli.dir)?;
     if let Some(runtime) = &cli.runtime {
         config.runtime = runtime.split_whitespace().map(String::from).collect();
@@ -282,6 +310,7 @@ async fn run(cli: Cli) -> Result<i32> {
             match what {
                 CreateCommand::Scenario { name, force } => write_created(scaffold::scenario(&config, &name)?, force)?,
                 CreateCommand::Step { name, force } => write_created(scaffold::step(&config, &name)?, force)?,
+                CreateCommand::Tape { name, force } => write_created(scaffold::tape(&config, &name)?, force)?,
             }
             Ok(0)
         }
@@ -320,7 +349,7 @@ async fn run(cli: Cli) -> Result<i32> {
             host.shutdown().await?;
             Ok(0)
         }
-        Command::Serve(_) => unreachable!("handled above"),
+        Command::Serve(_) | Command::Tape { .. } => unreachable!("handled above"),
         Command::Upload { run, branch, commit, environment, messages, map, json } => {
             let client = hunt_remote::Client::from_config(&config)
                 .map_err(anyhow::Error::msg)?
@@ -735,7 +764,8 @@ fn services(config: &Config, run_id: &str, update: Update) -> Result<HuntService
             config.snapshots.tolerance_percent,
         ),
         DataSources::new(&config.data_sources)?,
-    ))
+    )
+    .with_terminal(config.terminal.clone(), config.root.clone(), artifacts))
 }
 
 /// Starts `n` Step Hosts at once; each is its own process with its own state.

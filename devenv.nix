@@ -13,12 +13,18 @@
     git
     jq
     postgresql
+    # Tapes (docs/terminal.md): VHS drives the terminal, asciinema records it,
+    # agg and ffmpeg render side-by-side comparisons.
+    vhs
+    asciinema
+    asciinema-agg
+    ffmpeg
   ];
 
   # Development builds and the test scripts never send usage telemetry.
   env.DO_NOT_TRACK = "1";
 
-  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh && bash scripts/test-explore.sh && bash scripts/test-datasource.sh && bash scripts/test-hosted.sh && bash scripts/test-ci.sh";
+  scripts.test.exec = "cargo test --locked && bash scripts/test-examples.sh && bash scripts/test-snapshots.sh && bash scripts/test-runner.sh && bash scripts/test-explore.sh && bash scripts/test-datasource.sh && bash scripts/test-hosted.sh && bash scripts/test-ci.sh && bash scripts/test-terminal.sh";
 
   enterShell = ''
     echo "slopkit/hunt dev shell"

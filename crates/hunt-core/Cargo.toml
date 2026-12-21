@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2024"
 
 [dependencies]
+hunt-terminal = { version = "0.2.0", path = "../hunt-terminal" }
 anyhow = "1.0.105"
 getrandom = "0.3"
 gherkin = "0.16"

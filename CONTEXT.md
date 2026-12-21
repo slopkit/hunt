@@ -68,6 +68,20 @@ _Avoid_: time travel, time warp, fake time
 One configurable way of applying a Clock Shift to part of an Environment, for example patching processes on a node, or a product-provided Step that sets the product's time.
 _Avoid_: time backend, clock plugin
 
+### Command-line programs
+
+**Tape**:
+A VHS script that types commands into a real shell, with Hunt's expectations on each command's output and exit status. Tapes are the command-line counterpart of Scenarios; a Step can play one.
+_Avoid_: script, cassette, CLI test
+
+**Recording**:
+The asciicast of one Tape run: the shell's real terminal output with every command marked, replayable in asciinema. VHS renders the videos alongside it.
+_Avoid_: screencast, video, log
+
+**Aligned Comparison**:
+Two Recordings of the same Tape played side by side, re-timed so each command pair starts and ends at the same moment, with the places where their output or exit status differs marked.
+_Avoid_: diff video, side-by-side, A/B recording
+
 ### Third parties
 
 **Stub**:

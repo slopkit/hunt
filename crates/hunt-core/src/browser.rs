@@ -460,7 +460,7 @@ fn failure(message: String) -> RpcError {
     }
 }
 
-fn slug(scenario_id: &str) -> String {
+pub(crate) fn slug(scenario_id: &str) -> String {
     let file = Path::new(scenario_id)
         .file_name()
         .map(|f| f.to_string_lossy().to_string())
