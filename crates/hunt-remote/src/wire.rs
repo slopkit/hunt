@@ -17,6 +17,9 @@ pub struct Upload {
     /// One entry per Screen a Step declared (`screens.json`).
     #[serde(default)]
     pub screens: Vec<ScreenUpload>,
+    /// Scenario Videos, sent before the run to `/videos/<hash>`.
+    #[serde(default)]
+    pub videos: Vec<VideoUpload>,
     /// A Mapping Run's `map.json`, kept as it came. Optional.
     #[serde(default)]
     pub map: Option<serde_json::Value>,
@@ -38,6 +41,16 @@ pub struct ScreenUpload {
     /// `sha256` of the screenshot, which is stored under `/media/<hash>`.
     #[serde(default)]
     pub hash: Option<String>,
+}
+
+/// A Scenario Video. `videos.json` in a run's artifacts
+/// is a list of these; the files themselves are only on the service.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoUpload {
+    /// `<feature file>:<line>` as in `screens.json`.
+    pub scenario_id: String,
+    /// `sha256` of the MP4, which is stored under `/videos/<hash>`.
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

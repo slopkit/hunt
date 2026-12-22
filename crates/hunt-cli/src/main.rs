@@ -335,7 +335,7 @@ async fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
         Command::Steps { json } => {
-            let services = Arc::new(services(&config, "steps", Update::None)?);
+            let services = Arc::new(services(&config, "steps", Update::None, None)?);
             let host = start_host(&config, services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
@@ -430,7 +430,7 @@ async fn run(cli: Cli) -> Result<i32> {
             }
             let run_id = hunt_core::trace::random_hex(8);
             fetch_baseline(&config).await;
-            let services = Arc::new(services(&config, &run_id, Update::Explore)?);
+            let services = Arc::new(services(&config, &run_id, Update::Explore, None)?);
             let host = start_host(&config, services.clone()).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
             let options = RunOptions { capture_values: true };
@@ -483,7 +483,11 @@ async fn run(cli: Cli) -> Result<i32> {
                 Update::New
             };
             fetch_baseline(&config).await;
-            let services = Arc::new(services(&config, &run_id, mode)?);
+            // Videos are kept on the hosted service only: without one there is
+            // nowhere to put them, so nothing is recorded.
+            let video_client = if config.browser.video { hunt_remote::Client::from_config(&config).ok().flatten() } else { None };
+            let video_dir = video_client.as_ref().map(|_| VideoDir::new(&run_id)).transpose()?;
+            let services = Arc::new(services(&config, &run_id, mode, video_dir.as_ref().map(|d| d.0.clone()))?);
             // With a hosted service configured, keep the run's messages next to
             // its screens so `hunt upload` can send them.
             let messages = match messages {
@@ -566,6 +570,11 @@ async fn run(cli: Cli) -> Result<i32> {
             for host in hosts {
                 host.shutdown().await?;
             }
+            if let Some(client) = video_client {
+                let artifacts = config.root.join(&config.artifacts).join(&run_id);
+                push_videos(client, artifacts, services.browser.take_videos().await).await;
+            }
+            drop(video_dir);
             let ok = outcomes.iter().all(|o| o.status() == StepStatus::Passed);
             if let Some(w) = &mut writer {
                 w.finish(ok)?;
@@ -740,6 +749,38 @@ async fn push_baseline(config: &Config) {
     }
 }
 
+/// A private temporary directory for Scenario Videos, deleted when the run is over
+/// however it ends.
+struct VideoDir(PathBuf);
+
+impl VideoDir {
+    fn new(run_id: &str) -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("hunt-videos-{run_id}"));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for VideoDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Sends the run's Scenario Videos to the hosted service. Never fails the run.
+async fn push_videos(client: hunt_remote::Client, artifacts: PathBuf, videos: Vec<hunt_core::browser::Video>) {
+    if videos.is_empty() {
+        return;
+    }
+    let videos: Vec<_> = videos.into_iter().map(|v| (v.scenario_id, v.path)).collect();
+    match tokio::task::spawn_blocking(move || hunt_remote::sync::push_videos(&client, &artifacts, &videos)).await {
+        Ok(Ok(n)) => eprintln!("hunt: sent {n} Scenario Video(s) to the hosted service"),
+        Ok(Err(e)) => eprintln!("hunt: cannot send Scenario Videos: {e:#}"),
+        Err(e) => eprintln!("hunt: cannot send Scenario Videos: {e}"),
+    }
+}
+
 fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     let filter = tags.map(TagFilter::parse).transpose()?;
     let mut out = Vec::new();
@@ -754,10 +795,14 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
     Ok(out)
 }
 
-fn services(config: &Config, run_id: &str, update: Update) -> Result<HuntServices> {
+fn services(config: &Config, run_id: &str, update: Update, video_dir: Option<PathBuf>) -> Result<HuntServices> {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
+    let browser = AgentBrowser::new(config.browser.clone(), run_id, &artifacts);
     Ok(HuntServices::new(
-        AgentBrowser::new(config.browser.clone(), run_id, &artifacts),
+        match video_dir {
+            Some(dir) => browser.with_video(dir),
+            None => browser,
+        },
         Snapshots::new(
             update,
             config.root.join(&config.snapshots.media),

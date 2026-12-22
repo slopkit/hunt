@@ -16,5 +16,6 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-03](./2026-12-03-mapping-runs-one-worker-adr.md) | Mapping Runs use one Worker and key Function Coverage by run, Scenario and Step |
 | [2026-12-03](./2026-12-03-agent-selection-fallbacks-adr.md) | Merge request selection is deterministic, index-based, and falls back to the full suite |
 | [2026-12-20](./2026-12-20-tapes-vhs-asciinema-osc133-adr.md) | Tapes are VHS scripts; asciinema records the shell; OSC 133 marks find commands |
+| [2026-12-22](./2026-12-22-scenario-videos-server-only-adr.md) | Scenario Videos are kept on the hosted service only, and expire |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.

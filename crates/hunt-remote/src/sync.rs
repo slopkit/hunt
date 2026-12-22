@@ -8,7 +8,7 @@ use hunt_core::config::Config;
 use hunt_core::snapshots::{IMAGE_PREFIX, sha256_hex};
 
 use crate::client::Client;
-use crate::wire::{ScreenUpload, Upload, is_hash};
+use crate::wire::{ScreenUpload, Upload, VideoUpload, is_hash};
 
 /// Every image hash the committed `.snap` files refer to: the Baseline's media.
 pub fn baseline_hashes(config: &Config) -> Result<BTreeSet<String>> {
@@ -97,6 +97,31 @@ fn push_one(client: &Client, hash: &str, path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// The run's list of Scenario Videos, next to `screens.json`.
+const VIDEOS_FILE: &str = "videos.json";
+
+/// Sends Scenario Videos to the service and notes them in the run's artifacts, so
+/// `hunt upload` can name them. The files stay where they are: deleting them
+/// is up to the caller. Returns how many were sent.
+pub fn push_videos(client: &Client, artifacts: &Path, videos: &[(String, PathBuf)]) -> Result<usize> {
+    let mut sent = Vec::new();
+    let mut result = Ok(());
+    for (scenario_id, path) in videos {
+        let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let hash = sha256_hex(&bytes);
+        if let Err(e) = client.put_video(&hash, bytes) {
+            result = Err(e);
+            break;
+        }
+        sent.push(VideoUpload { scenario_id: scenario_id.clone(), hash });
+    }
+    if !sent.is_empty() {
+        std::fs::create_dir_all(artifacts)?;
+        std::fs::write(artifacts.join(VIDEOS_FILE), serde_json::to_vec_pretty(&sent)?)?;
+    }
+    result.map(|()| sent.len())
+}
+
 /// The newest run directory in the artifacts directory that has something to
 /// upload.
 pub fn latest_run(config: &Config) -> Result<String> {
@@ -168,6 +193,11 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
         Ok(bytes) => Some(serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", map_path.display()))?),
         Err(_) => None,
     };
+    let videos_path = dir.join(VIDEOS_FILE);
+    let videos: Vec<VideoUpload> = match std::fs::read(&videos_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", videos_path.display()))?,
+        Err(_) => Vec::new(),
+    };
     let (git_branch, git_commit) = git_info(&config.root);
     Ok(RunFiles {
         upload: Upload {
@@ -177,6 +207,7 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
             environment: meta.environment,
             messages,
             screens,
+            videos,
             map,
         },
         media,
@@ -272,6 +303,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(run.join("map.json"), r#"{"nodes":[]}"#).unwrap();
+        std::fs::write(run.join("videos.json"), r#"[{"scenario_id":"/x/features/a.feature:3","hash":"h"}]"#).unwrap();
         let meta = RunMeta { branch: Some("main".into()), commit: Some("abc".into()), environment: None, messages: None, map: None };
         let files = build_upload(&config, "r1", meta).unwrap();
         assert_eq!(files.upload.screens.len(), 2);
@@ -279,6 +311,7 @@ mod tests {
         assert_eq!(files.upload.screens[1].hash, None);
         assert!(files.upload.messages.is_none());
         assert!(files.upload.map.is_some(), "map.json is picked up when present");
+        assert_eq!(files.upload.videos[0].hash, "h");
         assert_eq!(files.media.len(), 1);
         assert_eq!(latest_run(&config).unwrap(), "r1");
         std::fs::remove_dir_all(dir).ok();

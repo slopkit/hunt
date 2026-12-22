@@ -274,7 +274,7 @@ mod tests {
     fn sample() -> RunRecord {
         RunRecord {
             id: "r1".into(), project: "shop".into(), branch: "feat <x>".into(), commit: "abcdef1234567890".into(), environment: None,
-            uploaded_at_ms: 0, has_messages: true, has_map: false,
+            uploaded_at_ms: 0, videos: vec![], has_messages: true, has_map: false,
             scenarios: vec![ScenarioResult {
                 key: "f:1".into(), name: "Pay & go".into(), status: Status::Failed, error: None,
                 steps: vec![StepResult { text: "I pay".into(), kind: "Action".into(), status: "FAILED".into() }],

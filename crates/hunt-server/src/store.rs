@@ -3,12 +3,17 @@
 //!
 //! ```text
 //! <data>/projects/<project>/media/<sha256>.png
+//! <data>/projects/<project>/videos/<sha256>.mp4
 //! <data>/projects/<project>/runs/<run id>/{run.json,messages.ndjson,map.json}
 //! ```
+//!
+//! Media is only ever added, because a Baseline may name it. Videos are not
+//! part of any Baseline and are deleted after a retention time.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -65,6 +70,28 @@ impl Store {
             return Ok(());
         }
         write_atomic(&path, bytes)
+    }
+
+    pub fn video_path(&self, project: &str, hash: &str) -> PathBuf {
+        self.project_dir(project).join("videos").join(format!("{hash}.mp4"))
+    }
+
+    /// Stores a video under `hash` (which the caller has checked). Storing it
+    /// again starts its retention time over.
+    pub fn put_video(&self, project: &str, hash: &str, bytes: &[u8]) -> Result<()> {
+        write_atomic(&self.video_path(project, hash), bytes)
+    }
+
+    /// Deletes the project's videos stored longer than `keep` ago.
+    pub fn prune_videos(&self, project: &str, keep: Duration) -> usize {
+        let Ok(entries) = std::fs::read_dir(self.project_dir(project).join("videos")) else { return 0 };
+        entries
+            .flatten()
+            .filter(|e| {
+                let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                age.is_some_and(|a| a > keep) && std::fs::remove_file(e.path()).is_ok()
+            })
+            .count()
     }
 
     pub fn put_run(&self, run: RunRecord, messages: Option<&str>, map: Option<&serde_json::Value>) -> Result<Arc<RunRecord>> {
@@ -145,8 +172,24 @@ mod tests {
     fn run(id: &str, at: u64) -> RunRecord {
         RunRecord {
             id: id.into(), project: "p".into(), branch: "main".into(), commit: "c".into(), environment: None,
-            uploaded_at_ms: at, scenarios: vec![], screens: vec![], has_messages: false, has_map: false,
+            uploaded_at_ms: at, scenarios: vec![], screens: vec![], videos: vec![], has_messages: false, has_map: false,
         }
+    }
+
+    #[test]
+    fn old_videos_are_pruned_and_media_is_not() {
+        let dir = std::env::temp_dir().join(format!("hunt-store-video-{}", std::process::id()));
+        let store = Store::open(dir.clone()).unwrap();
+        store.put_media("p", "m", b"png").unwrap();
+        store.put_video("p", "old", b"mp4").unwrap();
+        store.put_video("p", "new", b"mp4").unwrap();
+        let old = std::fs::File::options().write(true).open(store.video_path("p", "old")).unwrap();
+        old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        assert_eq!(store.prune_videos("p", Duration::from_secs(60)), 1);
+        assert!(!store.video_path("p", "old").exists());
+        assert!(store.video_path("p", "new").exists());
+        assert!(store.has_media("p", "m"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

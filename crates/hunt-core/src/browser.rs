@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +34,10 @@ pub struct BrowserConfig {
     /// e.g. `["--cdp", "9222"]`, `["--headed"]`, `["--proxy", "http://..."]`.
     #[serde(default)]
     pub args: Vec<String>,
+    /// Record a video of every Scenario that opens a browser. Videos are kept
+    /// only on the hosted service, so without one nothing is recorded.
+    #[serde(default = "default_video")]
+    pub video: bool,
 }
 
 impl Default for BrowserConfig {
@@ -40,8 +46,13 @@ impl Default for BrowserConfig {
             adapter: default_adapter(),
             command: default_command(),
             args: Vec::new(),
+            video: default_video(),
         }
     }
+}
+
+fn default_video() -> bool {
+    true
 }
 
 fn default_adapter() -> String {
@@ -114,6 +125,20 @@ struct Session {
     opened: bool,
     trace: Option<StepTrace>,
     shots: usize,
+    /// The file being recorded, once recording has started.
+    video: Option<PathBuf>,
+}
+
+/// Starting and stopping a recording must not hold a Scenario up for long.
+const VIDEO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Enough to follow a person's pace, and half the default's encoding work.
+const VIDEO_FPS: &str = "15";
+
+/// A finished recording of one Scenario's browser.
+#[derive(Debug, Clone)]
+pub struct Video {
+    pub scenario_id: String,
+    pub path: PathBuf,
 }
 
 /// The agent-browser Browser Adapter.
@@ -122,6 +147,11 @@ pub struct AgentBrowser {
     run_id: String,
     artifacts: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Where recordings go until they are uploaded. `None` records nothing.
+    video_dir: Option<PathBuf>,
+    videos: Mutex<Vec<Video>>,
+    /// A machine that cannot record says so once, not once per Scenario.
+    video_warned: AtomicBool,
 }
 
 impl AgentBrowser {
@@ -131,6 +161,47 @@ impl AgentBrowser {
             run_id: run_id.to_string(),
             artifacts: artifacts.to_path_buf(),
             sessions: Mutex::default(),
+            video_dir: None,
+            videos: Mutex::default(),
+            video_warned: AtomicBool::new(false),
+        }
+    }
+
+    /// Records every Scenario's browser into `dir`. The caller owns the
+    /// directory: it uploads the files and deletes them.
+    pub fn with_video(mut self, dir: PathBuf) -> Self {
+        self.video_dir = Some(dir);
+        self
+    }
+
+    /// The recordings of the Scenarios that ended so far.
+    pub async fn take_videos(&self) -> Vec<Video> {
+        std::mem::take(&mut *self.videos.lock().await)
+    }
+
+    fn warn_video(&self, message: &str) {
+        if !self.video_warned.swap(true, Ordering::Relaxed) {
+            eprintln!("hunt: no browser video: {message}");
+        }
+    }
+
+    /// Runs `record <args>`, giving up after [`VIDEO_TIMEOUT`].
+    async fn record(&self, session: &str, args: &[&str]) -> Result<Value, RpcError> {
+        let args: Vec<String> = std::iter::once("record").chain(args.iter().copied()).map(String::from).collect();
+        tokio::time::timeout(VIDEO_TIMEOUT, self.exec(session, &args))
+            .await
+            .unwrap_or_else(|_| Err(failure("agent-browser record timed out".into())))
+    }
+
+    /// Starts recording a session. A failure never fails the Step.
+    async fn start_video(&self, session: &str) -> Option<PathBuf> {
+        let path = self.video_dir.as_ref()?.join(format!("{session}.mp4"));
+        match self.record(session, &["start", &path.display().to_string(), "--fps", VIDEO_FPS]).await {
+            Ok(_) => Some(path),
+            Err(e) => {
+                self.warn_video(&e.message);
+                None
+            }
         }
     }
 
@@ -144,6 +215,7 @@ impl AgentBrowser {
                 opened: false,
                 trace: None,
                 shots: 0,
+                video: None,
             });
             s.trace = Some(trace.clone());
             s.opened.then(|| s.name.clone())
@@ -159,9 +231,22 @@ impl AgentBrowser {
     pub async fn scenario_ended(&self, scenario_id: &str) {
         let session = self.sessions.lock().await.remove(scenario_id);
         if let Some(Session {
-            name, opened: true, ..
+            name,
+            opened: true,
+            video,
+            ..
         }) = session
         {
+            if let Some(path) = video {
+                match self.record(&name, &["stop"]).await {
+                    Ok(_) if path.is_file() => self.videos.lock().await.push(Video {
+                        scenario_id: scenario_id.to_string(),
+                        path,
+                    }),
+                    Ok(_) => self.warn_video("agent-browser wrote no file"),
+                    Err(e) => self.warn_video(&e.message),
+                }
+            }
             let _ = self.exec(&name, &["close".into()]).await;
         }
     }
@@ -226,8 +311,10 @@ impl AgentBrowser {
             if let Some(trace) = &trace {
                 self.set_headers(&name, trace).await?;
             }
+            let video = self.start_video(&name).await;
             if let Some(s) = self.sessions.lock().await.get_mut(scenario_id) {
                 s.opened = true;
+                s.video = video;
             }
         }
         Ok(name)

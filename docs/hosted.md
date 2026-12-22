@@ -18,9 +18,10 @@ hunt serve --data /var/lib/hunt --listen 0.0.0.0:7430 \
 | `--viewer NAME=TOKEN` (`HUNT_SERVER_VIEWERS`) | a read-only token for the same project |
 | `--projects-file FILE` | lines of `NAME TOKEN [VIEWER-TOKEN]`, `#` comments |
 | `--main-branch` | the branch the Experience Map is built from, default `main` |
+| `--video-days N` (`HUNT_SERVER_VIDEO_DAYS`) | delete Scenario Videos this many days after upload, default 30; `0` keeps them |
 | `--font FILE` (`HUNT_SERVER_FONT`) | a font for the PNG Run Overview. System fonts are tried too |
 
-Put it behind TLS. Back up the data directory (media is only ever added). One server process per data directory.
+Put it behind TLS. Back up the data directory (media is only ever added; Scenario Videos expire). One server process per data directory.
 
 ## SlopKit's instance
 
@@ -50,6 +51,12 @@ hunt upload                      # newest run; or `hunt upload <run>`
 
 `hunt upload` sends the run's Cucumber Messages, `screens.json` and screenshots, and `map.json` when a Mapping Run wrote one (`--map FILE` names another). Branch and commit come from `CI_COMMIT_REF_NAME` / `CI_COMMIT_SHA` (or the GitHub equivalents), else from git; `--branch`, `--commit` and `--environment` override. It prints the run's URL, the Run Overview URL and a Markdown image to paste into the MR.
 
+## Scenario Videos
+
+`hunt run` sends a video of each Scenario that used a browser as soon as the run ends, and `hunt upload` ties them to the run, whose page plays them. They are stored here and nowhere else: not in git, not in the run's artifacts directory (which only lists their hashes in `videos.json`), not in CI artifacts. Reading one needs a token, as for screenshots. What gets recorded is in [docs/browser.md](browser.md#scenario-videos).
+
+Videos are not part of the Baseline, so the service deletes them `--video-days` after they were uploaded. The run's page then says the video has expired. Old videos are removed when the project's next video arrives.
+
 ## Routes
 
 All under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or full), or `?token=` (which sets a cookie for browsing). Writes need the full token in the header.
@@ -57,7 +64,8 @@ All under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or
 | Route | |
 |---|---|
 | `PUT media/<sha256>` | store a screenshot; the bytes must hash to the name. `HEAD` and `GET` read it |
-| `PUT runs/<id>` | upload a run (JSON: `run_id`, `branch`, `commit`, `messages`, `screens`, `map`); 409 while its media is missing |
+| `PUT videos/<sha256>` | store a Scenario Video (MP4, at most 256 MiB). `GET` answers byte ranges, so players can seek |
+| `PUT runs/<id>` | upload a run (JSON: `run_id`, `branch`, `commit`, `messages`, `screens`, `videos`, `map`); 409 while its media is missing |
 | `GET runs` | JSON list, `?branch=` filters |
 | `GET runs/<id>` | the run's page; `runs/<id>/run.json` is the record, `runs/<id>/map.json` the uploaded Mapping Run map |
 | `GET map`, `GET map.json` | the Experience Map; `?branch=` builds it from another branch |
