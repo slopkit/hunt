@@ -8,7 +8,7 @@ RUN apt-get update \
 
 # A released version, not this checkout: the binary is a cram bundle that runs
 # without Nix. Bump it after a release (README: Releasing).
-ARG HUNT_VERSION=0.4.0
+ARG HUNT_VERSION=0.4.1
 ENV HOME=/opt/hunt-home
 RUN curl -fsSL -o /usr/local/bin/hunt \
       "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/${HUNT_VERSION}/hunt-linux-amd64" \
