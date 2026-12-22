@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::cast::{Cast, Recorded};
@@ -14,7 +14,7 @@ use crate::tape::{self, ExpectKind, Tape};
 use crate::{TerminalConfig, html, shim};
 
 /// The outcome of one Tape run.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TapeRun {
     pub name: String,
@@ -35,7 +35,7 @@ pub struct TapeRun {
     pub page: PathBuf,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub index: usize,
@@ -48,7 +48,7 @@ pub struct CommandResult {
     pub output: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpectationResult {
     pub command: usize,

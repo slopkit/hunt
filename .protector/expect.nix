@@ -10,7 +10,6 @@
     { policy = "clippy/clippy::unwrap_used"; subject = "crates/hunt-core/src/snapshots.rs"; digest = "658ae532e3a394cc7a9bd62352ab137c654ce0974de9332eda3ad3683f904f17"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "flake.nix"; digest = "a72242f039c0dd87ddf3fc07ecf72ecae06eb62fbd87ab313226a8ac7d744124"; }
     { policy = "nixfmt/nixfmt"; subject = "flake.nix"; digest = "60c80c6b780d60b4ffd6036c70567a51d73fdff6ce7c17e2d0fc19db07ba2cd0"; }
-    { policy = "nixfmt/nixfmt"; subject = "nix/package.nix"; digest = "9012a0dacf0e101837da409e9eec8a06eb6eecff95eada885e5a403472d45229"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/main.rs"; digest = "d4445e2145fe1ce50589967ed68ca85fac83da56bb5dc3e340008383a5abb938"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/select_cmd.rs"; digest = "ef2de571b322d7721600235ecaba3a398140928dc8f27024b05cf5d86fa9880f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/tests/scaffold.rs"; digest = "05d4c99074ead39ce98b37f4daee144cbaf9e7126bdfa3526020973261b018d5"; }
@@ -28,13 +27,5 @@
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/trace.rs"; digest = "5e8aeb8b5197e42fd3ac87eaa2ad376b676e9a9caf594fcfd9bd6e895592034f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/tests/datasource_pg.rs"; digest = "01341a5c01d377abe134e0c8e735c9ec56e2764eacdc4cb636dfe4918eeaaec2"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-remote/src/client.rs"; digest = "b43847633964319711de0c6fdd5f51f89f7df98eaf3e3c5fee0cc3dfcc95ff05"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-remote/src/sync.rs"; digest = "214c186755fe42a6839f4a65e5913e14712079f14766ea9253e4351d9eab9c51"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-remote/src/wire.rs"; digest = "a8482c4c1673a17efc6b684deb09a623b743c46f533abcbf53c809f029b0efcb"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/html.rs"; digest = "b2e494ebf527f348bace14b2aefbbec4b32be3e15c4676a20f953fb69cdb367a"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/lib.rs"; digest = "d2924ec1e2b0adc3da3bc1a892cf8a62a1d5635d4c87b2f51573ed8af844c77a"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/map.rs"; digest = "8f16bb4d078ec9b0778f137d19ded17437377a25d05f8e4f229dd663997cf12e"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/model.rs"; digest = "b83dc0540c6ff0908c7136bd073e4a7b3ebe5be0debb762f6361eacfe2f70359"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/overview.rs"; digest = "56abf5357f44e9df2c27fff63afac3eaa3f21b05e428a6058d3bceab336dff85"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-server/src/store.rs"; digest = "c100d4ead5e473e887eaca4ce7e5f179b25c30e75842cff2958626a1442888a9"; }
   ];
 }

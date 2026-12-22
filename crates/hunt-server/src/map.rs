@@ -82,9 +82,17 @@ fn edge_label(run: &RunRecord, a: &ScreenEntry, b: &ScreenEntry) -> String {
         .iter()
         .find(|sc| sc.name.as_str() == a.scenario.as_deref().unwrap_or("\0"))
         .map(|sc| &sc.steps);
-    let Some(steps) = steps else { return String::new() };
-    let between = steps.get(a.step + 1..=b.step.min(steps.len().saturating_sub(1))).unwrap_or(&[]);
-    let actions: Vec<&str> = between.iter().filter(|s| s.kind == "Action").map(|s| s.text.as_str()).collect();
+    let Some(steps) = steps else {
+        return String::new();
+    };
+    let between = steps
+        .get(a.step + 1..=b.step.min(steps.len().saturating_sub(1)))
+        .unwrap_or(&[]);
+    let actions: Vec<&str> = between
+        .iter()
+        .filter(|s| s.kind == "Action")
+        .map(|s| s.text.as_str())
+        .collect();
     if actions.is_empty() {
         between.last().map(|s| s.text.clone()).unwrap_or_default()
     } else {
@@ -92,8 +100,17 @@ fn edge_label(run: &RunRecord, a: &ScreenEntry, b: &ScreenEntry) -> String {
     }
 }
 
-pub fn build(project: &str, branch: &str, runs: &[Arc<RunRecord>], mapping: impl Fn(&RunRecord) -> Option<Value>) -> ExperienceMap {
-    let used: Vec<&Arc<RunRecord>> = runs.iter().filter(|r| r.branch == branch).take(MAX_RUNS).collect();
+pub fn build(
+    project: &str,
+    branch: &str,
+    runs: &[Arc<RunRecord>],
+    mapping: impl Fn(&RunRecord) -> Option<Value>,
+) -> ExperienceMap {
+    let used: Vec<&Arc<RunRecord>> = runs
+        .iter()
+        .filter(|r| r.branch == branch)
+        .take(MAX_RUNS)
+        .collect();
     let mut nodes: BTreeMap<String, (String, Option<String>, StateNode)> = BTreeMap::new();
     let mut edges: BTreeMap<(String, String, String), Edge> = BTreeMap::new();
 
@@ -166,7 +183,14 @@ pub fn build(project: &str, branch: &str, runs: &[Arc<RunRecord>], mapping: impl
 
     let mut screens: BTreeMap<String, ScreenNode> = BTreeMap::new();
     for (name, _, state) in nodes.into_values() {
-        screens.entry(name.clone()).or_insert_with(|| ScreenNode { name, states: vec![] }).states.push(state);
+        screens
+            .entry(name.clone())
+            .or_insert_with(|| ScreenNode {
+                name,
+                states: vec![],
+            })
+            .states
+            .push(state);
     }
     for s in screens.values_mut() {
         s.states.sort_by(|a, b| a.state.cmp(&b.state));
@@ -187,7 +211,12 @@ fn node_ref(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Object(m) => {
             let screen = m.get("screen").and_then(Value::as_str)?;
-            Some(node_key(screen, m.get("state").and_then(Value::as_str).filter(|s| !s.is_empty())))
+            Some(node_key(
+                screen,
+                m.get("state")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty()),
+            ))
         }
         _ => None,
     }
@@ -201,7 +230,12 @@ fn annotate(
     nodes: &mut BTreeMap<String, (String, Option<String>, StateNode)>,
     edges: &mut BTreeMap<(String, String, String), Edge>,
 ) {
-    for n in map.get("nodes").and_then(Value::as_array).into_iter().flatten() {
+    for n in map
+        .get("nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let key = node_ref(n).or_else(|| n.get("id").and_then(Value::as_str).map(String::from));
         if let (Some(key), Some(cov)) = (key, n.get("coverage")) {
             if let Some((_, _, node)) = nodes.get_mut(&key) {
@@ -209,8 +243,17 @@ fn annotate(
             }
         }
     }
-    for e in map.get("edges").and_then(Value::as_array).into_iter().flatten() {
-        let (Some(from), Some(to), Some(cov)) = (e.get("from").and_then(node_ref), e.get("to").and_then(node_ref), e.get("coverage")) else {
+    for e in map
+        .get("edges")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (Some(from), Some(to), Some(cov)) = (
+            e.get("from").and_then(node_ref),
+            e.get("to").and_then(node_ref),
+            e.get("coverage"),
+        ) else {
             continue;
         };
         for ((f, t, _), edge) in edges.iter_mut() {
@@ -227,11 +270,23 @@ pub fn coverage_label(v: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::Array(a) => format!("{} functions", a.len()),
         // A Mapping Run's coverage: service -> file -> { functions: [...] }.
-        Value::Object(m) if !m.is_empty() && m.values().all(|files| files.as_object().is_some_and(|f| f.values().all(|c| c.get("functions").is_some_and(Value::is_array)))) => {
+        Value::Object(m)
+            if !m.is_empty()
+                && m.values().all(|files| {
+                    files.as_object().is_some_and(|f| {
+                        f.values()
+                            .all(|c| c.get("functions").is_some_and(Value::is_array))
+                    })
+                }) =>
+        {
             m.iter()
                 .map(|(service, files)| {
                     let files = files.as_object().unwrap();
-                    let n: usize = files.values().filter_map(|c| c["functions"].as_array()).map(Vec::len).sum();
+                    let n: usize = files
+                        .values()
+                        .filter_map(|c| c["functions"].as_array())
+                        .map(Vec::len)
+                        .sum();
                     format!("{service}: {n} functions in {} files", files.len())
                 })
                 .collect::<Vec<_>>()
@@ -244,7 +299,11 @@ pub fn coverage_label(v: &Value) -> String {
                 format!("{n} functions")
             } else {
                 let s = v.to_string();
-                if s.len() > 60 { format!("{}...", &s[..57]) } else { s }
+                if s.len() > 60 {
+                    format!("{}...", &s[..57])
+                } else {
+                    s
+                }
             }
         }
         other => other.to_string(),
@@ -256,55 +315,146 @@ mod tests {
     use super::*;
     use crate::model::{ScenarioResult, StepResult};
 
-    fn entry(step: usize, screen: &str, state: Option<&str>, hash: &str, outcome: &str) -> ScreenEntry {
+    fn entry(
+        step: usize,
+        screen: &str,
+        state: Option<&str>,
+        hash: &str,
+        outcome: &str,
+    ) -> ScreenEntry {
         ScreenEntry {
-            scenario_id: "f:1".into(), scenario: Some("S".into()), step, step_text: None, screen: screen.into(),
-            state: state.map(String::from), outcome: Some(outcome.into()), hash: Some(hash.into()), status: Status::Passed,
+            scenario_id: "f:1".into(),
+            scenario: Some("S".into()),
+            step,
+            step_text: None,
+            screen: screen.into(),
+            state: state.map(String::from),
+            outcome: Some(outcome.into()),
+            hash: Some(hash.into()),
+            status: Status::Passed,
         }
     }
 
-    fn run(id: &str, at: u64, branch: &str, screens: Vec<ScreenEntry>, has_map: bool) -> Arc<RunRecord> {
-        let st = |t: &str, k: &str| StepResult { text: t.into(), kind: k.into(), status: "PASSED".into() };
+    fn run(
+        id: &str,
+        at: u64,
+        branch: &str,
+        screens: Vec<ScreenEntry>,
+        has_map: bool,
+    ) -> Arc<RunRecord> {
+        let st = |t: &str, k: &str| StepResult {
+            text: t.into(),
+            kind: k.into(),
+            status: "PASSED".into(),
+            duration_ms: None,
+        };
         Arc::new(RunRecord {
-            id: id.into(), project: "p".into(), branch: branch.into(), commit: "c".into(), environment: None, uploaded_at_ms: at,
+            id: id.into(),
+            project: "p".into(),
+            branch: branch.into(),
+            commit: "c".into(),
+            environment: None,
+            uploaded_at_ms: at,
             scenarios: vec![ScenarioResult {
-                key: "f:1".into(), name: "S".into(), status: Status::Passed, error: None,
-                steps: vec![st("open", "Context"), st("see a", "Outcome"), st("click go", "Action"), st("see b", "Outcome")],
+                key: "f:1".into(),
+                name: "S".into(),
+                status: Status::Passed,
+                error: None,
+                duration_ms: None,
+                steps: vec![
+                    st("open", "Context"),
+                    st("see a", "Outcome"),
+                    st("click go", "Action"),
+                    st("see b", "Outcome"),
+                ],
             }],
-            screens, videos: vec![], has_messages: true, has_map,
+            screens,
+            videos: vec![],
+            tapes: vec![],
+            has_messages: true,
+            has_map,
         })
     }
 
     #[test]
     fn groups_states_takes_latest_and_links_screens() {
-        let old = run("old", 1, "main", vec![entry(1, "a", None, "h1", "written"), entry(3, "b", Some("done"), "h2", "written")], false);
-        let new = run("new", 2, "main", vec![entry(1, "a", None, "h3", "updated")], false);
-        let other = run("feat", 3, "feature", vec![entry(1, "z", None, "h9", "written")], false);
+        let old = run(
+            "old",
+            1,
+            "main",
+            vec![
+                entry(1, "a", None, "h1", "written"),
+                entry(3, "b", Some("done"), "h2", "written"),
+            ],
+            false,
+        );
+        let new = run(
+            "new",
+            2,
+            "main",
+            vec![entry(1, "a", None, "h3", "updated")],
+            false,
+        );
+        let other = run(
+            "feat",
+            3,
+            "feature",
+            vec![entry(1, "z", None, "h9", "written")],
+            false,
+        );
         let runs = vec![other, new, old]; // newest upload first, as the store gives them
         let m = build("p", "main", &runs, |_| None);
         assert_eq!(m.runs, ["new", "old"]);
         let names: Vec<_> = m.screens.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["a", "b"], "feature branch Screens are not on the map");
-        assert_eq!(m.screens[0].states[0].screenshot.as_deref(), Some("h3"), "latest screenshot wins");
+        assert_eq!(
+            names,
+            ["a", "b"],
+            "feature branch Screens are not on the map"
+        );
+        assert_eq!(
+            m.screens[0].states[0].screenshot.as_deref(),
+            Some("h3"),
+            "latest screenshot wins"
+        );
         assert_eq!(m.edges.len(), 1);
-        assert_eq!((m.edges[0].from.as_str(), m.edges[0].to.as_str()), ("a", "b · done"));
+        assert_eq!(
+            (m.edges[0].from.as_str(), m.edges[0].to.as_str()),
+            ("a", "b · done")
+        );
         assert_eq!(m.edges[0].label, "click go");
     }
 
     #[test]
     fn coverage_from_a_mapping_run_is_optional_and_tolerant() {
-        let r = run("r", 1, "main", vec![entry(1, "a", None, "h1", "matched"), entry(3, "b", None, "h2", "matched")], true);
+        let r = run(
+            "r",
+            1,
+            "main",
+            vec![
+                entry(1, "a", None, "h1", "matched"),
+                entry(3, "b", None, "h2", "matched"),
+            ],
+            true,
+        );
         let none = build("p", "main", std::slice::from_ref(&r), |_| None);
         assert!(none.screens[0].states[0].coverage.is_none());
-        let junk = build("p", "main", std::slice::from_ref(&r), |_| Some(serde_json::json!("not an object")));
+        let junk = build("p", "main", std::slice::from_ref(&r), |_| {
+            Some(serde_json::json!("not an object"))
+        });
         assert!(junk.screens[0].states[0].coverage.is_none());
         let map = serde_json::json!({
             "nodes": [{"screen": "a", "coverage": {"functions": ["f", "g"]}}, {"id": "b", "coverage": 7}, {"screen": "gone", "coverage": 1}],
             "edges": [{"from": "a", "to": {"screen": "b"}, "coverage": 3}]
         });
         let m = build("p", "main", std::slice::from_ref(&r), |_| Some(map.clone()));
-        assert_eq!(coverage_label(m.screens[0].states[0].coverage.as_ref().unwrap()), "2 functions");
-        assert_eq!(coverage_label(m.screens[1].states[0].coverage.as_ref().unwrap()), "7");
+        assert_eq!(
+            coverage_label(m.screens[0].states[0].coverage.as_ref().unwrap()),
+            "2 functions"
+        );
+        assert_eq!(
+            coverage_label(m.screens[1].states[0].coverage.as_ref().unwrap()),
+            "7"
+        );
         assert_eq!(m.edges[0].coverage, Some(serde_json::json!(3)));
         assert_eq!(m.coverage_from.as_deref(), Some("r"));
     }
@@ -312,6 +462,9 @@ mod tests {
     #[test]
     fn labels_service_file_coverage_from_hunt_run_map() {
         let c = serde_json::json!({"api": {"a.rs": {"functions": [{"name": "f"}, {"name": "g"}]}, "b.rs": {"functions": []}}, "web": {"w.ts": {"granularity": "script", "functions": []}}});
-        assert_eq!(coverage_label(&c), "api: 2 functions in 2 files; web: 0 functions in 1 files");
+        assert_eq!(
+            coverage_label(&c),
+            "api: 2 functions in 2 files; web: 0 functions in 1 files"
+        );
     }
 }

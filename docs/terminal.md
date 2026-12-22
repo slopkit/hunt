@@ -69,7 +69,7 @@ Each run writes `<artifacts>/<run>/tapes/<tape>/`:
 |---|---|
 | `<tape>.cast` | The recording (asciicast v2): real colors and cursor moves, a marker per command, hidden setup squashed to no time. `asciinema play <tape>.cast` replays it. |
 | `<tape>.mp4` etc. | What VHS rendered. |
-| `index.html` | The recording in asciinema-player, with the commands, their exit statuses, output and expectations. Click a row to jump to it, or open `index.html#t=12.5`. |
+| `index.html` | The recording in asciinema-player, with the commands, their exit statuses, output and expectations. Click a row to jump to it, or open `index.html#t=12.5`. It loads asciinema-player from jsDelivr and SlopKit UI from ui.slopkit.dev, so it needs the network to look right. `hunt upload` sends the run's Tapes and Recordings to the Hosted Service, which shows them on the run's page and compares each Recording with main's. |
 | `result.json` | The result `--json` prints. |
 | `tape.vhs.tape` | The script VHS ran. |
 

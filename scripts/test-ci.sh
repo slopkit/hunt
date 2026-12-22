@@ -10,6 +10,7 @@ for t in yq jq python3 git curl; do command -v "$t" >/dev/null || { echo "skip: 
 (cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
 (cd examples/hosted && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
+scripts/bundle-assets.sh
 hunt="$root/target/debug/hunt"
 work="$(mktemp -d)"
 pids=()

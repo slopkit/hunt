@@ -1,54 +1,34 @@
-//! Self-contained pages that play Recordings with asciinema-player: one Tape
-//! run with its commands and expectations, or two Recordings side by side.
-//! The casts are inlined, so the pages work from `file://` and as CI artifacts.
+//! Pages that play Recordings with asciinema-player: one Tape run with its
+//! commands and expectations, or two Recordings side by side. They use the
+//! Hunt viewer's look (`hunt-view`). The local pages inline their casts, so
+//! they work from `file://` and as CI artifacts; the hosted viewer reuses the
+//! same pieces with casts it serves itself.
 
 use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use hunt_view::{esc, icon, standalone_page};
 
 use crate::align::{self, Comparison, Status};
-use crate::record::TapeRun;
+use crate::record::{CommandResult, ExpectationResult, TapeRun};
 
 /// asciinema-player from jsDelivr, pinned.
-const PLAYER_JS: &str =
+pub const PLAYER_JS: &str =
     "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.min.js";
-const PLAYER_CSS: &str =
+pub const PLAYER_CSS: &str =
     "https://cdn.jsdelivr.net/npm/asciinema-player@3.10.0/dist/bundle/asciinema-player.css";
 
-const STYLE: &str = r#"
-:root { --bg:#fbfaf8; --fg:#1d1c1a; --muted:#6b675f; --line:#e4e0d8; --panel:#fff; --ok:#1f7a3d; --bad:#b42318; --warn:#9a6700; --accent:#3d5afe; }
-@media (prefers-color-scheme: dark) { :root { --bg:#151412; --fg:#ece9e3; --muted:#9c978d; --line:#2e2b27; --panel:#1d1b19; --ok:#5cc982; --bad:#ff7b72; --warn:#e3b341; --accent:#8c9eff; } }
-* { box-sizing:border-box }
-body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif }
-main { max-width:1400px; margin:0 auto; padding:24px 16px 64px }
-h1 { font-size:20px; margin:0 0 4px } h2 { font-size:15px; margin:28px 0 8px }
-.sub { color:var(--muted); margin:0 0 16px }
-code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px }
-pre { margin:0; white-space:pre-wrap; word-break:break-word }
-.ok { color:var(--ok) } .bad { color:var(--bad) } .warn { color:var(--warn) } .muted { color:var(--muted) }
-.badge { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid currentColor }
-table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden }
-th, td { text-align:left; padding:6px 10px; border-top:1px solid var(--line); vertical-align:top }
-th { font-weight:600; color:var(--muted); font-size:12px; border-top:0 }
-tr.jump { cursor:pointer } tr.jump:hover td { background:color-mix(in srgb, var(--accent) 8%, transparent) }
-tr.hidden td { color:var(--muted) }
-button { font:inherit; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--fg); cursor:pointer }
-button:hover { border-color:var(--accent) }
-.error { border:1px solid var(--bad); color:var(--bad); border-radius:8px; padding:10px 12px; margin:12px 0 }
-details summary { cursor:pointer; color:var(--muted) }
-.diff .add { color:var(--ok) } .diff .del { color:var(--bad) }
-.grid { display:grid; grid-template-columns:1fr 1fr; gap:16px }
-@media (max-width: 900px) { .grid { grid-template-columns:1fr } }
-.label { font-weight:600; margin-bottom:6px }
-.bar { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 0; background:var(--bg) }
-.track { position:relative; flex:1; min-width:200px; height:28px }
-.track input { width:100%; margin:0; position:absolute; top:6px }
-.tick { position:absolute; top:0; width:2px; height:8px; background:var(--muted) }
-.tick.diff { background:var(--bad); height:10px }
-.media video, .media img { max-width:100%; border-radius:8px; border:1px solid var(--line) }
-textarea { width:100%; font:13px ui-monospace, monospace; background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:8px }
-"#;
+/// What a page that plays Recordings adds to `<head>` and to the end of
+/// `<body>`: asciinema-player's stylesheet and script. Hunt's script makes
+/// the players (`.h-tape` > `.h-player`).
+pub fn player_head() -> String {
+    format!(r#"<link rel="stylesheet" href="{PLAYER_CSS}">"#)
+}
+
+pub fn player_tail() -> String {
+    format!(r#"<script src="{PLAYER_JS}"></script>"#)
+}
 
 fn lines(text: &str) -> String {
     match text.lines().count() {
@@ -57,36 +37,134 @@ fn lines(text: &str) -> String {
     }
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-/// A JS string literal safe inside `<script>`.
-fn js_string(s: &str) -> Result<String> {
+/// A JS/JSON string literal safe inside `<script>`.
+pub fn js_string(s: &str) -> Result<String> {
     Ok(serde_json::to_string(s)?.replace("</", "<\\/"))
 }
 
-fn secs(t: Option<f64>) -> String {
-    t.map(|t| format!("{t:.2} s")).unwrap_or_else(|| "—".into())
+/// Seconds as the pages show them.
+pub fn secs(t: Option<f64>) -> String {
+    match t {
+        Some(t) if t < 10.0 => format!("{t:.2} s"),
+        Some(t) => format!("{t:.1} s"),
+        None => "—".into(),
+    }
 }
 
 fn exit(e: Option<i32>) -> String {
     match e {
         Some(0) => "<span class=ok>0</span>".into(),
         Some(n) => format!("<span class=bad>{n}</span>"),
-        None => "<span class=muted>—</span>".into(),
+        None => "<span class=mu>—</span>".into(),
     }
 }
 
-fn head(title: &str) -> String {
-    format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-         <title>{}</title><link rel=stylesheet href=\"{PLAYER_CSS}\"><style>{STYLE}</style></head><body><main>",
-        esc(title)
-    )
+/// The commands of a Tape run with their exit statuses, durations,
+/// expectations and output. Rows with a start time seek the player.
+pub fn commands_table(commands: &[CommandResult], expectations: &[ExpectationResult]) -> String {
+    let mut h = String::from(
+        r#"<vk-table hover><table><thead><tr><th class="num">#</th><th>Command</th><th class="num">Exit</th><th class="num">Took</th><th>Expectations</th></tr></thead><tbody>"#,
+    );
+    for c in commands {
+        let checks: String = expectations
+            .iter()
+            .filter(|e| e.command == c.index)
+            .map(|e| {
+                format!(
+                    r#"<div class="{}">{}<code>{}</code></div>"#,
+                    if e.passed { "ok" } else { "bad" },
+                    icon(if e.passed { "check" } else { "x" }),
+                    esc(&e.expectation)
+                )
+            })
+            .collect();
+        let output = c.output.as_deref().unwrap_or("");
+        let output = if output.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<details class="out"><summary>Output, {}</summary><pre>{}</pre></details>"#,
+                lines(output),
+                esc(output)
+            )
+        };
+        let jump =
+            c.at.map(|t| {
+                format!(
+                    r#"{} data-t="{t}" tabindex="0" title="Play from here""#,
+                    if c.hidden { r#" class="muted""# } else { "" }
+                )
+            })
+            .unwrap_or_else(|| {
+                if c.hidden {
+                    r#" class="muted""#.into()
+                } else {
+                    String::new()
+                }
+            });
+        let _ = write!(
+            h,
+            r#"<tr{jump}><td class="num mu">{}</td><td><code>{}</code>{}{output}</td><td class="num">{}</td><td class="num mono">{}</td><td class="checks">{}</td></tr>"#,
+            c.index + 1,
+            esc(&c.command),
+            if c.hidden {
+                r#" <vk-badge variant="muted" size="sm">hidden</vk-badge>"#
+            } else {
+                ""
+            },
+            exit(c.exit),
+            secs(c.duration),
+            if checks.is_empty() {
+                r#"<span class="mu">none</span>"#.to_string()
+            } else {
+                checks
+            },
+        );
+    }
+    h.push_str("</tbody></table></vk-table>");
+    h
+}
+
+/// The failed expectations of a Tape run, each with what was found.
+pub fn failed_expectations(
+    commands: &[CommandResult],
+    expectations: &[ExpectationResult],
+) -> String {
+    let failed: Vec<_> = expectations.iter().filter(|e| !e.passed).collect();
+    if failed.is_empty() {
+        return String::new();
+    }
+    let mut h = String::from(
+        r#"<vk-table hover><table><thead><tr><th>Expectation</th><th>Command</th><th>Found</th></tr></thead><tbody>"#,
+    );
+    for e in failed {
+        let cmd = commands
+            .get(e.command)
+            .map(|c| c.command.as_str())
+            .unwrap_or("");
+        let at = e
+            .time
+            .map(|t| format!(r#" data-t="{t}" tabindex="0" title="Play from here""#))
+            .unwrap_or_default();
+        let _ = write!(
+            h,
+            r#"<tr{at}><td><code class="bad">{}</code><br><span class="mu">{}</span></td><td><code>{}</code></td><td><pre>{}</pre></td></tr>"#,
+            esc(&e.expectation),
+            esc(&e.at),
+            esc(cmd),
+            esc(e.message.as_deref().unwrap_or("")),
+        );
+    }
+    h.push_str("</tbody></table></vk-table>");
+    h
+}
+
+/// The end of the last command, for the player's poster frame.
+pub fn poster(commands: &[CommandResult]) -> Option<f64> {
+    commands
+        .iter()
+        .filter_map(|c| Some(c.at? + c.duration.unwrap_or(0.0)))
+        .reduce(f64::max)
 }
 
 /// The page of one Tape run.
@@ -97,92 +175,49 @@ pub fn recording(run: &TapeRun) -> Result<String> {
         }
         None => String::new(),
     };
-    let mut h = head(&format!("{} · Hunt Tape", run.name));
-    let status = if run.passed {
-        "<span class='badge ok'>passed</span>"
+    let end = crate::Cast::parse(&cast)
+        .map(|c| c.duration())
+        .unwrap_or(0.0);
+    let (word, class) = if run.passed {
+        ("Passed", "v-passed")
     } else {
-        "<span class='badge bad'>failed</span>"
+        ("Failed", "v-failed")
     };
-    let _ = write!(
-        h,
-        "<h1>{} {status}</h1><p class=sub><code>{}</code> · {:.1} s</p>",
-        esc(&run.name),
+    let failed = run.expectations.iter().filter(|e| !e.passed).count();
+    let mut h = format!(
+        r#"<div class="h-head"><div><h1 class="h-verdict"><span class="word {class}">{word}</span><span>{name}</span></h1>
+<p class="h-meta"><span>{}</span><code>{}</code><span>{:.1} s</span></p></div></div>
+<dl class="h-facts"><div><dt>Commands</dt><dd>{}</dd></div><div><dt>Expectations</dt><dd class="{}">{} <small>of {} met</small></dd></div></dl>"#,
+        icon("terminal"),
         esc(&run.tape.display().to_string()),
-        run.duration_ms / 1000.0
+        run.duration_ms / 1000.0,
+        run.commands.iter().filter(|c| !c.hidden).count(),
+        if failed > 0 { "bad" } else { "ok" },
+        run.expectations.len() - failed,
+        run.expectations.len(),
+        name = esc(&run.name),
     );
     if let Some(e) = &run.error {
-        let _ = write!(h, "<div class=error><pre>{}</pre></div>", esc(e));
+        let _ = write!(h, r#"<div class="h-callout"><pre>{}</pre></div>"#, esc(e));
     }
-    h.push_str("<div id=player></div>");
-
-    let failed: Vec<_> = run.expectations.iter().filter(|e| !e.passed).collect();
-    if !failed.is_empty() {
-        h.push_str("<h2>Failed expectations</h2><table><tr><th>Expectation</th><th>Command</th><th>Found</th><th></th></tr>");
-        for e in failed {
-            let cmd = run
-                .commands
-                .get(e.command)
-                .map(|c| c.command.as_str())
-                .unwrap_or("");
-            let _ = write!(
-                h,
-                "<tr><td><code>{}</code><br><span class=muted>{}</span></td><td><code>{}</code></td><td><pre>{}</pre></td><td>{}</td></tr>",
-                esc(&e.expectation),
-                esc(&e.at),
-                esc(cmd),
-                esc(e.message.as_deref().unwrap_or("")),
-                e.time
-                    .map(|t| format!("<button onclick='jump({t})'>Jump</button>"))
-                    .unwrap_or_default()
-            );
-        }
-        h.push_str("</table>");
-    }
-
-    h.push_str("<h2>Commands</h2><table><tr><th>#</th><th>Command</th><th>Exit</th><th>Took</th><th>Expectations</th><th>Output</th></tr>");
-    for c in &run.commands {
-        let checks: Vec<String> = run
-            .expectations
-            .iter()
-            .filter(|e| e.command == c.index)
-            .map(|e| {
-                format!(
-                    "<div class={}>{} <code>{}</code></div>",
-                    if e.passed { "ok" } else { "bad" },
-                    if e.passed { "✓" } else { "✗" },
-                    esc(&e.expectation)
-                )
-            })
-            .collect();
-        let output = c.output.as_deref().unwrap_or("");
-        let output = if output.is_empty() {
-            "<span class=muted>(none)</span>".to_string()
-        } else {
-            format!(
-                "<details><summary>{}</summary><pre>{}</pre></details>",
-                lines(output),
-                esc(output)
-            )
-        };
+    let _ = write!(
+        h,
+        r#"<div class="h-tape"><div class="h-player" data-poster="{end:.2}"></div><script type="application/json" class="cast">{}</script>"#,
+        js_string(&cast)?
+    );
+    let failed_table = failed_expectations(&run.commands, &run.expectations);
+    if !failed_table.is_empty() {
         let _ = write!(
             h,
-            "<tr class='jump{}' onclick='jump({})'><td>{}</td><td><code>{}</code>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            if c.hidden { " hidden" } else { "" },
-            c.at.unwrap_or(0.0),
-            c.index + 1,
-            esc(&c.command),
-            if c.hidden {
-                " <span class=muted>(hidden)</span>"
-            } else {
-                ""
-            },
-            exit(c.exit),
-            secs(c.duration),
-            checks.join(""),
-            output
+            r#"<section class="h-section"><h2>Failed expectations <span class="n">{failed}</span></h2>{failed_table}</section>"#
         );
     }
-    h.push_str("</table>");
+    let _ = write!(
+        h,
+        r#"<section class="h-section"><h2>Commands <span class="n">{}</span></h2><p class="h-lead">Click a row to play the Recording from that command.</p>{}</section></div>"#,
+        run.commands.len(),
+        commands_table(&run.commands, &run.expectations)
+    );
 
     // The videos VHS rendered, and how to embed them.
     let mut media = String::new();
@@ -195,26 +230,26 @@ pub fn recording(run: &TapeRun) -> Result<String> {
             Some("mp4" | "webm") => {
                 let _ = write!(
                     media,
-                    "<video src=\"{0}\" controls muted playsinline></video><p><a href=\"{0}\">{0}</a></p>",
+                    r#"<video src="{0}" controls muted playsinline></video><p><a href="{0}">{0}</a></p>"#,
                     esc(name)
                 );
                 let _ = writeln!(
                     embed,
-                    "<video src=\"{name}\" controls muted playsinline></video>"
+                    r#"<video src="{name}" controls muted playsinline></video>"#
                 );
                 let _ = writeln!(embed, "![{}]({name})", run.name);
             }
             Some("gif") => {
                 let _ = write!(
                     media,
-                    "<img src=\"{0}\" alt=\"{1}\"><p><a href=\"{0}\">{0}</a></p>",
+                    r#"<img src="{0}" alt="{1}"><p><a href="{0}">{0}</a></p>"#,
                     esc(name),
                     esc(&run.name)
                 );
                 let _ = writeln!(embed, "![{}]({name})", run.name);
             }
             _ => {
-                let _ = write!(media, "<p><a href=\"{0}\">{0}</a></p>", esc(name));
+                let _ = write!(media, r#"<p><a href="{0}">{0}</a></p>"#, esc(name));
             }
         }
     }
@@ -226,7 +261,7 @@ pub fn recording(run: &TapeRun) -> Result<String> {
     {
         let _ = write!(
             media,
-            "<p>Recording: <a href=\"{0}\">{0}</a> (<code>asciinema play {0}</code>)</p>",
+            r#"<p>Recording: <a href="{0}">{0}</a> (<code>asciinema play {0}</code>)</p>"#,
             esc(c)
         );
         let _ = write!(
@@ -235,55 +270,62 @@ pub fn recording(run: &TapeRun) -> Result<String> {
         );
     }
     if !media.is_empty() {
-        let _ = write!(h, "<h2>Videos and files</h2><div class=media>{media}</div>");
+        let _ = write!(
+            h,
+            r#"<section class="h-section"><h2>Videos and files</h2><div class="h-media">{media}</div></section>"#
+        );
     }
     if !embed.is_empty() {
         let _ = write!(
             h,
-            "<h2>Embed</h2><textarea rows=8 readonly>{}</textarea>",
+            r#"<section class="h-section"><h2>Embed</h2><textarea class="h-embed" rows="8" readonly aria-label="Embed snippets">{}</textarea></section>"#,
             esc(&embed)
         );
     }
-
-    let _ = write!(
-        h,
-        r#"</main><script src="{PLAYER_JS}"></script><script>
-const cast = {cast};
-const player = cast ? AsciinemaPlayer.create({{ data: cast }}, document.getElementById('player'), {{ fit: 'width', preload: true, terminalFontSize: '14px', poster: 'npt:' + {end:.2} }}) : null;
-async function jump(t) {{
-  if (!player) return;
-  await player.seek(Math.max(0, t - 0.5));
-  document.getElementById('player').scrollIntoView({{ behavior: 'smooth', block: 'center' }});
-}}
-const m = location.hash.match(/^#t=([\d.]+)/);
-if (m) jump(parseFloat(m[1]) + 0.5);
-</script></body></html>"#,
-        cast = js_string(&cast)?,
-        end = crate::Cast::parse(&cast)
-            .map(|c| c.duration())
-            .unwrap_or(0.0),
-    );
-    Ok(h)
+    Ok(standalone_page(
+        &format!("{} · Hunt Tape", run.name),
+        "Tape",
+        &h,
+        &player_head(),
+        &player_tail(),
+    ))
 }
 
 /// The side-by-side page of two Recordings, aligned by [`align::compare`].
 pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) -> Result<String> {
+    let (body, script) = comparison_parts(c, labels, video, "")?;
+    Ok(standalone_page(
+        &format!("{} vs {} · Hunt", labels.0, labels.1),
+        "Aligned Comparison",
+        &body,
+        &player_head(),
+        &format!("{}{script}", player_tail()),
+    ))
+}
+
+/// The body of [`comparison`] and the script that drives it (to follow
+/// [`player_tail`]), for pages that frame it themselves. `sub` is HTML put
+/// under the title.
+pub fn comparison_parts(
+    c: &Comparison,
+    labels: (&str, &str),
+    video: Option<&Path>,
+    sub: &str,
+) -> Result<(String, String)> {
     let differences = c.differences();
-    let mut h = head(&format!("{} vs {} · Hunt", labels.0, labels.1));
     let summary = if differences.is_empty() {
-        "<span class='badge ok'>no differences</span>".to_string()
+        r#"<span class="word v-passed">No differences</span>"#.to_string()
     } else {
         format!(
-            "<span class='badge bad'>{} difference{}</span>",
+            r#"<span class="word v-failed">{} difference{}</span>"#,
             differences.len(),
             if differences.len() == 1 { "" } else { "s" }
         )
     };
-    let _ = write!(
-        h,
-        "<h1>{} vs {} {summary}</h1><p class=sub>Paired commands start together: where one side was quicker it waits for the other. Keys: space plays, n / p jump to the next / previous difference.</p>",
+    let mut h = format!(
+        r#"<div class="h-head"><div><h1 class="h-verdict">{summary}<span>{} <span class="mu">vs</span> {}</span></h1><p class="h-meta">{sub}<span>Paired commands start together; where one side was quicker it waits for the other. Keys: <kbd>space</kbd> plays, <kbd>n</kbd> / <kbd>p</kbd> next / previous difference.</span></p></div></div>"#,
         esc(labels.0),
-        esc(labels.1)
+        esc(labels.1),
     );
     let ticks: String = c
         .rows
@@ -308,41 +350,57 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
         .collect();
     let _ = write!(
         h,
-        "<div class=bar><button id=prev title='Previous difference (p)'>◀ difference</button><button id=play>▶ Play</button><button id=next title='Next difference (n)'>difference ▶</button>\
-         <div class=track>{ticks}<input id=seek type=range min=0 max={:.3} step=0.01 value=0></div><span id=clock class=mono>0.0 / {:.1} s</span></div>",
-        c.duration, c.duration
+        r#"<div class="h-bar"><vk-button size="sm" variant="secondary"><button type="button" id="prev" title="Previous difference (p)">{} Difference</button></vk-button><vk-button size="sm" variant="primary"><button type="button" id="play">{} Play</button></vk-button><vk-button size="sm" variant="secondary"><button type="button" id="next" title="Next difference (n)">Difference {}</button></vk-button><div class="h-track">{ticks}<input id="seek" type="range" min="0" max="{:.3}" step="0.01" value="0" aria-label="Position"></div><span id="clock" class="mono">0.0 / {:.1} s</span></div>"#,
+        icon("prev"),
+        icon("play"),
+        icon("next"),
+        c.duration,
+        c.duration
     );
     let _ = write!(
         h,
-        "<div class=grid><div><div class=label>{}</div><div id=before></div></div><div><div class=label>{}</div><div id=after></div></div></div>",
+        r#"<div class="h-grid2"><div><div class="label">{}</div><div id="before" class="h-player"></div></div><div><div class="label">{}</div><div id="after" class="h-player"></div></div></div>"#,
         esc(labels.0),
         esc(labels.1)
     );
     if let Some(v) = video.and_then(|v| v.file_name()).and_then(|n| n.to_str()) {
         let _ = write!(
             h,
-            "<p>Side-by-side video: <a href=\"{0}\">{0}</a></p>",
+            r#"<p>Side-by-side video: <a href="{0}">{0}</a></p>"#,
             esc(v)
         );
     }
 
     let _ = write!(
         h,
-        "<h2>Commands</h2><table><tr><th></th><th>Command</th><th>{0} exit</th><th>{0} took</th><th>{1} exit</th><th>{1} took</th><th>Output</th></tr>",
-        esc(labels.0),
-        esc(labels.1)
+        r#"<section class="h-section"><h2>Commands <span class="n">{n}</span></h2><vk-table hover><table><thead><tr><th></th><th>Command</th><th class="num">{a} exit</th><th class="num">{a} took</th><th class="num">{b} exit</th><th class="num">{b} took</th><th>Output</th></tr></thead><tbody>"#,
+        n = c.rows.len(),
+        a = esc(labels.0),
+        b = esc(labels.1)
     );
     for r in &c.rows {
-        let mark = match r.status {
-            Status::Same => "<span class=ok>=</span>",
-            Status::Different => "<span class=bad>≠</span>",
-            Status::OnlyBefore => "<span class=warn>−</span>",
-            Status::OnlyAfter => "<span class=warn>+</span>",
+        let (mark, title) = match r.status {
+            Status::Same => (
+                format!(r#"<span class="ok">{}</span>"#, icon("check")),
+                "same",
+            ),
+            Status::Different => (
+                format!(r#"<span class="bad">{}</span>"#, icon("x")),
+                "differs",
+            ),
+            Status::OnlyBefore => (
+                format!(r#"<span class="warn">{}</span>"#, icon("minus")),
+                "only before",
+            ),
+            Status::OnlyAfter => (
+                format!(r#"<span class="warn">{}</span>"#, icon("minus")),
+                "only after",
+            ),
         };
         let side = |s: &Option<crate::cast::Recorded>| match s {
             Some(s) => (exit(s.exit), secs(s.duration())),
             None => (
-                "<span class=muted>not run</span>".to_string(),
+                r#"<span class="mu">not run</span>"#.to_string(),
                 String::new(),
             ),
         };
@@ -350,8 +408,9 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
         let (be, bd) = side(&r.after);
         let output = match (&r.before, &r.after) {
             (Some(a), Some(b)) if a.output != b.output => {
-                let mut d =
-                    String::from("<details open><summary>differs</summary><pre class=diff>");
+                let mut d = String::from(
+                    r#"<details class="out" open><summary>Output differs</summary><pre class="diff">"#,
+                );
                 for (k, line) in align::diff_lines(&a.output, &b.output) {
                     let class = match k {
                         '+' => "add",
@@ -365,31 +424,32 @@ pub fn comparison(c: &Comparison, labels: (&str, &str), video: Option<&Path>) ->
             }
             (Some(a), _) | (None, Some(a)) if !a.output.is_empty() => {
                 format!(
-                    "<details><summary>{}</summary><pre>{}</pre></details>",
+                    r#"<details class="out"><summary>{}</summary><pre>{}</pre></details>"#,
                     lines(&a.output),
                     esc(&a.output)
                 )
             }
-            _ => "<span class=muted>(none)</span>".into(),
+            _ => r#"<span class="mu">none</span>"#.into(),
         };
         let _ = write!(
             h,
-            "<tr class=jump onclick='go({})'><td>{mark}</td><td><code>{}</code></td><td>{ae}</td><td>{ad}</td><td>{be}</td><td>{bd}</td><td>{output}</td></tr>",
+            r#"<tr tabindex="0" data-go="{}" title="{title}"><td>{mark}</td><td><code>{}</code></td><td class="num">{ae}</td><td class="num mono">{ad}</td><td class="num">{be}</td><td class="num mono">{bd}</td><td>{output}</td></tr>"#,
             r.diverges_at.unwrap_or(r.at),
             esc(&r.command)
         );
     }
-    h.push_str("</table>");
+    h.push_str("</tbody></table></vk-table></section>");
 
     let diffs = serde_json::to_string(&differences)?;
-    let _ = write!(
-        h,
-        r#"</main><script src="{PLAYER_JS}"></script><script>
-const opts = {{ fit: 'width', preload: true, controls: false, terminalFontSize: '13px', poster: 'npt:' + {poster:.2} }};
+    let script = format!(
+        r#"<script>
+const opts = {{ fit: 'width', preload: true, controls: false, theme: 'hunt', terminalFontSize: '13px', terminalLineHeight: 1.3,
+  terminalFontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace", poster: 'npt:' + {poster:.2} }};
 const A = AsciinemaPlayer.create({{ data: {before} }}, document.getElementById('before'), opts);
 const B = AsciinemaPlayer.create({{ data: {after} }}, document.getElementById('after'), opts);
 const diffs = {diffs};
 const seekEl = document.getElementById('seek'), clock = document.getElementById('clock'), playBtn = document.getElementById('play');
+const PLAY = playBtn.innerHTML, PAUSE = {pause};
 let playing = false, now = 0;
 const time = async (p) => Number(await p.getCurrentTime()) || 0;
 async function seek(t) {{
@@ -398,8 +458,8 @@ async function seek(t) {{
   show(now);
 }}
 function show(t) {{ seekEl.value = t; clock.textContent = t.toFixed(1) + ' / {duration:.1} s'; }}
-async function play() {{ playing = true; playBtn.textContent = '❚❚ Pause'; await Promise.all([A.play(), B.play()]); }}
-async function pause() {{ playing = false; playBtn.textContent = '▶ Play'; await Promise.all([A.pause(), B.pause()]); }}
+async function play() {{ playing = true; playBtn.innerHTML = PAUSE; await Promise.all([A.play(), B.play()]); }}
+async function pause() {{ playing = false; playBtn.innerHTML = PLAY; await Promise.all([A.pause(), B.pause()]); }}
 // Stop just after the moment, so both sides show it.
 async function go(t) {{ await pause(); await seek(t + 0.02); }}
 async function step(dir) {{
@@ -410,12 +470,17 @@ async function step(dir) {{
 playBtn.onclick = () => playing ? pause() : play();
 document.getElementById('next').onclick = () => step(1);
 document.getElementById('prev').onclick = () => step(-1);
+document.getElementById('next').disabled = document.getElementById('prev').disabled = !diffs.length;
 seekEl.oninput = () => seek(Number(seekEl.value));
-A.addEventListener('ended', () => {{ playing = false; playBtn.textContent = '▶ Play'; }});
+document.querySelectorAll('tr[data-go]').forEach(r => {{
+  r.addEventListener('click', (e) => {{ if (!e.target.closest('summary')) go(Number(r.dataset.go)); }});
+  r.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') go(Number(r.dataset.go)); }});
+}});
+A.addEventListener('ended', () => {{ playing = false; playBtn.innerHTML = PLAY; }});
 document.addEventListener('keydown', e => {{
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.key === 'n') step(1); else if (e.key === 'p') step(-1);
-  else if (e.key === ' ') {{ e.preventDefault(); playing ? pause() : play(); }}
+  else if (e.key === ' ' && e.target.tagName !== 'BUTTON') {{ e.preventDefault(); playing ? pause() : play(); }}
 }});
 // Keep the two players in step while playing.
 setInterval(async () => {{
@@ -425,12 +490,13 @@ setInterval(async () => {{
   show(a);
 }}, 200);
 if (location.hash === '#diff' && diffs.length) setTimeout(() => go(diffs[0]), 300);
-</script></body></html>"#,
+</script>"#,
         before = js_string(&c.before.to_v2())?,
         after = js_string(&c.after.to_v2())?,
         duration = c.duration,
+        pause = js_string(&format!("{} Pause", icon("pause")))?,
         // Open on the first difference, else on the end.
         poster = differences.first().copied().unwrap_or(c.duration),
     );
-    Ok(h)
+    Ok((h, script))
 }

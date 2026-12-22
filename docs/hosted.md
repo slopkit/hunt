@@ -20,6 +20,9 @@ hunt serve --data /var/lib/hunt --listen 0.0.0.0:7430 \
 | `--main-branch` | the branch the Experience Map is built from, default `main` |
 | `--video-days N` (`HUNT_SERVER_VIDEO_DAYS`) | delete Scenario Videos this many days after upload, default 30; `0` keeps them |
 | `--font FILE` (`HUNT_SERVER_FONT`) | a font for the PNG Run Overview. System fonts are tried too |
+| `--assets DIR` (`HUNT_SERVER_ASSETS`) | the pages' asset bundle (stylesheets, scripts, fonts). Default: `assets` next to the binary |
+
+The pages are [Topcoat](https://github.com/tokio-rs/topcoat) views with SlopKit UI's Hunt theme. Their assets are a bundle written for the exact binary: the Nix package (and so the released binary) ships it as `bin/assets`. For a `cargo build`, run `scripts/bundle-assets.sh` once after building; without a bundle `hunt serve` stops and says so.
 
 Put it behind TLS. Back up the data directory (media is only ever added; Scenario Videos expire). One server process per data directory.
 
@@ -63,14 +66,26 @@ All under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or
 
 | Route | |
 |---|---|
-| `PUT media/<sha256>` | store a screenshot; the bytes must hash to the name. `HEAD` and `GET` read it |
+| `GET /` | the runs: main's recent results, filters by result and branch |
+| `PUT media/<sha256>` | store a screenshot or a Recording (`.cast`); the bytes must hash to the name. `HEAD` and `GET` read it |
 | `PUT videos/<sha256>` | store a Scenario Video (MP4, at most 256 MiB). `GET` answers byte ranges, so players can seek |
-| `PUT runs/<id>` | upload a run (JSON: `run_id`, `branch`, `commit`, `messages`, `screens`, `videos`, `map`); 409 while its media is missing |
+| `PUT runs/<id>` | upload a run (JSON: `run_id`, `branch`, `commit`, `messages`, `screens`, `videos`, `tapes`, `map`); 409 while its media is missing |
 | `GET runs` | JSON list, `?branch=` filters |
 | `GET runs/<id>` | the run's page; `runs/<id>/run.json` is the record, `runs/<id>/map.json` the uploaded Mapping Run map |
+| `GET runs/<id>/tapes/<n>` | one Tape run with its Recording; `.../compare` lines it up against main's (an Aligned Comparison) |
 | `GET map`, `GET map.json` | the Experience Map; `?branch=` builds it from another branch |
 | `GET runs/<id>/overview.svg`, `overview.png` | the Run Overview. No token: the run id is the capability |
 | `GET /healthz` | `ok` |
+
+## A run against main
+
+`hunt upload` sends the run's Scenarios, Screens and Tape runs (`tapes/*/result.json` and their Recordings). The run's page reads it against the main branch's earlier runs (up to 20):
+
+- **New failure**: failed here, and the latest earlier main run that ran it passed it, or no main run ran it. The page leads with these.
+- **Known failure**: failed here and in that main run, so the branch did not cause it.
+- **Flaky**: across its main history and this run, its result flipped at least twice. Each row shows that history as a strip of cells.
+- **Changed Snapshots**: main's Baseline next to this run's image, with Swipe, Onion skin and Pixels (every differing pixel in red).
+- **Recordings that differ**: a Tape's Recording compared with the same Tape's latest Recording on main; the comparison page steps through the differences with `n` and `p`.
 
 ## The Experience Map
 
@@ -82,7 +97,9 @@ Built on every read from the newest 50 runs on the main branch, so a run limited
 
 ## The Run Overview
 
-One image per run: the run's id, branch, commit and result; Scenarios passed, Screens reached, Snapshots matched, new or changed, and unverified; the failed Scenarios and their failing Step; and, for up to five Snapshots that changed, the Baseline's image (the latest on the main branch before this run) next to the run's. Screenshots that are new show "new Snapshot".
+One image per run: the run's id, branch, commit and result; a cell per Scenario and Tape; Scenarios passed, new failures, failures also on main, flaky ones, Tapes passed, Screens reached and Snapshots changed; the new failures and then the known ones with their failing Step or expectation; Recordings that differ from main; and, for up to five Snapshots that changed, the Baseline's image (the latest on the main branch before this run) next to the run's. Screenshots that are new show "new Snapshot".
+
+Outside its card the image is transparent, and the card's colours follow `prefers-color-scheme`, so it reads on GitLab's light and dark themes. The PNG is the light card.
 
 ```md
 ![Run Overview](https://hunt.example.com/p/shop/runs/<run>/overview.svg)

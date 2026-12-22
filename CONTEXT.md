@@ -151,8 +151,20 @@ A video of the browser while one Scenario ran. Only the Hosted Service keeps it,
 _Avoid_: recording (a Recording is of a Tape), screencast
 
 **Run Overview**:
-A single shareable image that sums up one run: its numbers, plus small before-and-after thumbnails of the Snapshots that changed. People and agents paste it into merge request descriptions or comments.
+A single shareable image that sums up one run: a cell per Scenario and Tape, its numbers, its New Failures before its Known Failures, plus small before-and-after thumbnails of the Snapshots that changed. People and agents paste it into merge request descriptions or comments.
 _Avoid_: report, summary card, badge
+
+**New Failure**:
+A Scenario or Tape that failed in a run while the latest earlier run on the main branch that ran it passed it (or no main run ran it). The branch probably caused it.
+_Avoid_: regression, new bug
+
+**Known Failure**:
+A Scenario or Tape that failed in a run and in the latest earlier main run that ran it.
+_Avoid_: pre-existing failure, old bug
+
+**Flaky**:
+A Scenario or Tape whose result on the main branch, with this run, flipped between passed and failed at least twice in its last 20 results.
+_Avoid_: unstable, intermittent
 
 ### Sibling products
 
