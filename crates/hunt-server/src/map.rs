@@ -271,7 +271,7 @@ mod tests {
                 key: "f:1".into(), name: "S".into(), status: Status::Passed, error: None,
                 steps: vec![st("open", "Context"), st("see a", "Outcome"), st("click go", "Action"), st("see b", "Outcome")],
             }],
-            screens, has_messages: true, has_map,
+            screens, videos: vec![], has_messages: true, has_map,
         })
     }
 

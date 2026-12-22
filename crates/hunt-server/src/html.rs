@@ -21,6 +21,8 @@ a{color:var(--link)} h1{font-size:24px;margin:0 0 4px} h2{font-size:18px;margin:
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 .card img{width:100%;height:auto;border:1px solid var(--line);background:#fff;display:block;margin:8px 0}
 .card h3{margin:0;font-size:15px}
+.card video{width:100%;height:auto;border:1px solid var(--line);background:#000;display:block;margin:8px 0}
+.videos{grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr))}
 table{border-collapse:collapse;width:100%} th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:12px;color:var(--muted);text-transform:uppercase}
 code{font:13px ui-monospace,monospace}
@@ -87,7 +89,8 @@ pub fn project(project: &str, runs: &[std::sync::Arc<RunRecord>]) -> String {
     page(&format!("{project}: runs"), project, &table)
 }
 
-pub fn run(project: &str, r: &RunRecord) -> String {
+/// `has_video` says whether a video is still stored; they expire.
+pub fn run(project: &str, r: &RunRecord, has_video: impl Fn(&str) -> bool) -> String {
     let p = esc(project);
     let id = esc(&r.id);
     let mut body = format!(
@@ -105,6 +108,22 @@ pub fn run(project: &str, r: &RunRecord) -> String {
             body += &format!("<tr><td>{}</td><td>{}</td><td class=\"muted\">{}</td></tr>", esc(&s.name), badge(s.status), esc(s.error.as_deref().unwrap_or("")));
         }
         body += "</table>";
+    }
+    if !r.videos.is_empty() {
+        body += "<h2>Scenario Videos</h2><div class=\"cards videos\">";
+        for v in &r.videos {
+            let player = if has_video(&v.hash) {
+                format!(r#"<video controls muted playsinline preload="metadata" src="/p/{p}/videos/{}"></video>"#, esc(&v.hash))
+            } else {
+                r#"<p class="muted">This video has expired.</p>"#.into()
+            };
+            body += &format!(
+                r#"<div class="card"><h3>{} {}</h3>{player}</div>"#,
+                esc(v.scenario.as_deref().unwrap_or(&v.scenario_id)),
+                badge(v.status),
+            );
+        }
+        body += "</div>";
     }
     if !r.screens.is_empty() {
         body += "<h2>Screens reached</h2><div class=\"cards\">";

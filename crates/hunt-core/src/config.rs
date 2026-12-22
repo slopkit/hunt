@@ -31,6 +31,7 @@
 //! [browser]                        # optional
 //! adapter = "agent-browser"
 //! args = ["--headed"]              # Browser Host and launch flags
+//! # video = true                   # Scenario Videos, kept on the hosted service only
 //!
 //! [terminal]                       # optional: Tapes (docs/terminal.md)
 //! tapes = "tapes"                  # directory of *.tape files

@@ -23,7 +23,7 @@ include:
       environment_name: staging
       server_url: "https://hunt.example.com"            # or [server] in hunt.toml
       server_project: shop
-      setup_command: "npm ci && npx agent-browser install"
+      setup_command: "npm ci && npx agent-browser install"   # and ffmpeg, for Scenario Videos
       workers: 4
       runner_tags: ["docker"]
 ```

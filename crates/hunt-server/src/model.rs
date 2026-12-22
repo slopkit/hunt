@@ -57,6 +57,16 @@ impl ScreenEntry {
     }
 }
 
+/// A Scenario Video.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoEntry {
+    /// The Scenario's name, when the messages say which one it is.
+    pub scenario: Option<String>,
+    pub scenario_id: String,
+    pub hash: String,
+    pub status: Status,
+}
+
 pub fn node_key(screen: &str, state: Option<&str>) -> String {
     match state {
         Some(s) => format!("{screen} · {s}"),
@@ -74,6 +84,8 @@ pub struct RunRecord {
     pub uploaded_at_ms: u64,
     pub scenarios: Vec<ScenarioResult>,
     pub screens: Vec<ScreenEntry>,
+    #[serde(default)]
+    pub videos: Vec<VideoEntry>,
     pub has_messages: bool,
     pub has_map: bool,
 }
@@ -165,6 +177,19 @@ pub fn ingest(project: &str, up: &Upload, uploaded_at_ms: u64) -> RunRecord {
             }
         })
         .collect();
+    let videos = up
+        .videos
+        .iter()
+        .map(|v| {
+            let sc = find(&v.scenario_id);
+            VideoEntry {
+                scenario: sc.map(|x| x.name.clone()),
+                scenario_id: v.scenario_id.clone(),
+                hash: v.hash.clone(),
+                status: sc.map_or(Status::Unknown, |x| x.status),
+            }
+        })
+        .collect();
     RunRecord {
         id: up.run_id.clone(),
         project: project.to_string(),
@@ -176,6 +201,7 @@ pub fn ingest(project: &str, up: &Upload, uploaded_at_ms: u64) -> RunRecord {
         has_map: up.map.is_some(),
         scenarios,
         screens,
+        videos,
     }
 }
 
@@ -314,7 +340,7 @@ pub fn parse_messages(text: &str) -> Vec<ScenarioResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hunt_remote::wire::ScreenUpload;
+    use hunt_remote::wire::{ScreenUpload, VideoUpload};
 
     const MESSAGES: &str = r#"
 {"gherkinDocument":{"uri":"features/a.feature","feature":{"children":[{"scenario":{"id":"4","location":{"line":3},"name":"One"}}]}}}
@@ -347,9 +373,12 @@ mod tests {
                 ScreenUpload { scenario_id: "/w/features/a.feature:3".into(), step: 1, screen: "home".into(), state: None, outcome: Some("matched".into()), hash: None },
                 ScreenUpload { scenario_id: "/w/xfeatures/a.feature:3".into(), step: 1, screen: "other".into(), state: None, outcome: None, hash: None },
             ],
+            videos: vec![VideoUpload { scenario_id: "/w/features/a.feature:3".into(), hash: "h".into() }],
             map: None,
         };
         let run = ingest("p", &up, 1);
+        assert_eq!(run.videos[0].scenario.as_deref(), Some("One"));
+        assert_eq!(run.videos[0].status, Status::Failed);
         assert_eq!(run.screens[0].scenario.as_deref(), Some("One"));
         assert_eq!(run.screens[0].step_text.as_deref(), Some("I click"));
         assert_eq!(run.screens[0].status, Status::Failed);
@@ -359,7 +388,7 @@ mod tests {
 
     #[test]
     fn without_messages_the_result_is_unknown() {
-        let up = Upload { run_id: "r".into(), branch: "b".into(), commit: "c".into(), environment: None, messages: None, screens: vec![], map: None };
+        let up = Upload { run_id: "r".into(), branch: "b".into(), commit: "c".into(), environment: None, messages: None, screens: vec![], videos: vec![], map: None };
         assert_eq!(ingest("p", &up, 1).status(), Status::Unknown);
     }
 }

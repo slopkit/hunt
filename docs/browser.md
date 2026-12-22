@@ -29,4 +29,12 @@ command = ["agent-browser"]
 args = ["--headed"]          # Browser Host and launch flags, e.g. ["--cdp", "9222"], ["--proxy", "http://127.0.0.1:7412"]
 ```
 
+## Scenario Videos
+
+When `hunt.toml` has a `[server]` and its token is set, `hunt run` records a video of each Scenario that opens a browser, from the first browser call until the Scenario ends. The hosted service is the only place that keeps them ([docs/hosted.md](hosted.md#scenario-videos)): Hunt records to a private temporary directory, sends the videos when the run ends, and deletes the directory. Without a server, and in `hunt explore`, nothing is recorded.
+
+- It needs `ffmpeg` with `libx264` on `PATH`, where agent-browser runs. If it is missing, Hunt says so once and the run goes on. A video that cannot be recorded or sent never fails a run.
+- Videos are H.264 MP4 at 15 frames per second. Recording does not change the screenshots.
+- A video shows what the page showed, including values that `mask` hides in a Screen's screenshot. Turn it off with `video = false` under `[browser]` if that is not acceptable.
+
 Screenshots go to `artifacts` (default `.hunt/runs`) under the run id and the Scenario.

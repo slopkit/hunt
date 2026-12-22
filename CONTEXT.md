@@ -146,6 +146,10 @@ _Avoid_: golden, reference run, approved map
 The Hunt server a team runs for a product: it keeps the runs and the screenshots of the Baseline, builds the Experience Map from the runs on the main branch, and draws a Run Overview for each run. It never decides what the Baseline is; the main branch does.
 _Avoid_: backend, cloud, dashboard
 
+**Scenario Video**:
+A video of the browser while one Scenario ran. Only the Hosted Service keeps it, for a limited time, and it is never part of the Baseline.
+_Avoid_: recording (a Recording is of a Tape), screencast
+
 **Run Overview**:
 A single shareable image that sums up one run: its numbers, plus small before-and-after thumbnails of the Snapshots that changed. People and agents paste it into merge request descriptions or comments.
 _Avoid_: report, summary card, badge

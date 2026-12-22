@@ -68,6 +68,22 @@ expect 0 "Uploaded run" "A: uploaded"
 echo "$out" | sed 's/^/    /'
 run_a="$(ls "$work/a/.hunt/runs")"
 
+# Scenario Videos live on the service and nowhere else.
+if command -v ffmpeg >/dev/null; then
+  videos="$work/a/.hunt/runs/$run_a/videos.json"
+  [ -f "$videos" ] || fail "the run lists its Scenario Videos"
+  hash="$(jq -r '.[0].hash' "$videos")"
+  api -o "$work/v.mp4" "$url/p/shop/videos/$hash"
+  [ "$(sha256sum "$work/v.mp4" | cut -d' ' -f1)" = "$hash" ] || fail "the service has the video"
+  [ "$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$work/v.mp4")" = h264 ] || fail "the video is an H.264 video"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$url/p/shop/videos/$hash")" = 401 ] || fail "videos need a token"
+  api "$url/p/shop/runs/$run_a" | grep -q "<video" || fail "the run page plays the video"
+  [ -z "$(find "$work/a" "${TMPDIR:-/tmp}/hunt-videos-$run_a" -name '*.mp4' 2>/dev/null)" ] || fail "no video stays on this machine"
+  ok "Scenario Videos: $(jq length "$videos") on the service, none on this machine"
+else
+  echo "skip: no ffmpeg, Scenario Videos not checked"
+fi
+
 map="$(api "$url/p/shop/map.json")"
 [ "$(jq '.screens | length' <<<"$map")" = 3 ] || { echo "$map"; fail "the map has 3 Screens"; }
 jq -e '.screens[] | select(.name=="welcome") | .states[] | select(.state=="signed-in") | .screenshot | length == 64' <<<"$map" >/dev/null || fail "welcome · signed-in has a screenshot"
@@ -89,6 +105,7 @@ for m in b c; do cp -r "$work/a/features/__snapshots__" "$work/$m/features/"; do
 export HOSTED_ACCENT="#cc2222"
 run "$work/c" run
 expect 0 "3 unverified" "C (no server): screenshots are unverified"
+[ -z "$(find "$work/c/.hunt" -name videos.json)" ] || fail "without a server nothing is recorded"
 run "$work/b" run
 expect 1 "fetched 3 Baseline image" "B (server): Baseline images fetched"
 grep -q "2 failed" <<<"$out" || { echo "$out"; fail "B should verify, and fail, the changed screenshots (a failing Step skips the rest of its Scenario)"; }

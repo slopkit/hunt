@@ -14,7 +14,6 @@
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/main.rs"; digest = "d4445e2145fe1ce50589967ed68ca85fac83da56bb5dc3e340008383a5abb938"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/select_cmd.rs"; digest = "ef2de571b322d7721600235ecaba3a398140928dc8f27024b05cf5d86fa9880f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/tests/scaffold.rs"; digest = "05d4c99074ead39ce98b37f4daee144cbaf9e7126bdfa3526020973261b018d5"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/browser.rs"; digest = "c4b00f0660c71919ddd13238ae176f1d41d70a219001e1528bab09715544b4a4"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/config.rs"; digest = "e90777d8c5d50e82876e0eec4682584a15000b7645843cc1d0542b18785c859e"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/datasource.rs"; digest = "d9649cd5203c0036ce95dfda1e5c5470cc66ca24ce6714890defde682c72bba6"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/explore.rs"; digest = "e6844d1475b8b5750626f5cc8941154a096b7090499af482d9ec3536d1f7216a"; }

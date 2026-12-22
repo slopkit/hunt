@@ -97,6 +97,24 @@ impl Client {
         Ok(())
     }
 
+    /// Stores a Scenario Video (MP4). Videos are the service's only copy,
+    /// and it deletes them after its retention time.
+    pub fn put_video(&self, hash: &str, bytes: Vec<u8>) -> Result<()> {
+        let r = self
+            .http()
+            .put(format!("{}/videos/{hash}", self.project_url()))
+            .header("authorization", self.auth())
+            .header("content-type", "video/mp4")
+            .body(bytes)
+            .send()
+            .context("cannot reach the hosted service")?;
+        match r.status().as_u16() {
+            200..=299 => Ok(()),
+            404 | 405 => bail!("this hosted service does not store videos; it needs hunt 0.4.0 or newer"),
+            s => bail!("PUT video {hash}: HTTP {s} {}", r.text().unwrap_or_default()),
+        }
+    }
+
     /// `Ok(None)` when the service does not have it.
     pub fn get_media(&self, hash: &str) -> Result<Option<Vec<u8>>> {
         let r = self

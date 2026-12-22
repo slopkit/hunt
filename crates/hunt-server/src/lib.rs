@@ -3,6 +3,7 @@
 //! `docs/hosted.md`:
 //!
 //! - `PUT|GET|HEAD /media/{sha256}`: content-addressed screenshots
+//! - `PUT|GET|HEAD /videos/{sha256}`: Scenario Videos, deleted after `--video-days`
 //! - `PUT /runs/{id}`, `GET /runs`, `GET /runs/{id}` (page), `GET /runs/{id}/run.json`
 //! - `GET /map`, `GET /map.json`: the Experience Map of the main branch
 //! - `GET /runs/{id}/overview.svg|png`: the Run Overview image
@@ -17,6 +18,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use axum::body::Bytes;
@@ -51,6 +53,10 @@ pub struct ServeArgs {
     /// The branch the Experience Map is built from.
     #[arg(long, env = "HUNT_SERVER_MAIN_BRANCH", default_value = "main")]
     pub main_branch: String,
+    /// Delete Scenario Videos this many days after they were uploaded.
+    /// `0` keeps them.
+    #[arg(long, env = "HUNT_SERVER_VIDEO_DAYS", default_value_t = 30)]
+    pub video_days: u32,
     /// A font file for the PNG Run Overview (the SVG needs none). Repeatable.
     /// System font directories are loaded as well.
     #[arg(long = "font", env = "HUNT_SERVER_FONT", value_delimiter = ',')]
@@ -66,6 +72,8 @@ pub struct AppState {
     store: Store,
     projects: HashMap<String, Auth>,
     main_branch: String,
+    /// How long videos are kept. `None` is forever.
+    video_keep: Option<Duration>,
     fonts: Arc<resvg::usvg::fontdb::Database>,
 }
 
@@ -105,12 +113,13 @@ impl ServeArgs {
         if projects.is_empty() {
             bail!("no projects: pass --project NAME=TOKEN (or --projects-file)");
         }
+        let video_keep = (self.video_days > 0).then(|| Duration::from_secs(u64::from(self.video_days) * 86_400));
         let mut fonts = resvg::usvg::fontdb::Database::new();
         fonts.load_system_fonts();
         for f in &self.fonts {
             fonts.load_font_file(f).with_context(|| format!("cannot load font {}", f.display()))?;
         }
-        Ok(Arc::new(AppState { store: Store::open(self.data)?, projects, main_branch: self.main_branch, fonts: Arc::new(fonts) }))
+        Ok(Arc::new(AppState { store: Store::open(self.data)?, projects, main_branch: self.main_branch, video_keep, fonts: Arc::new(fonts) }))
     }
 }
 
@@ -131,6 +140,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/p/{project}/", get(project_page))
         .route("/p/{project}/media/{hash}", put(put_media).get(get_media).layer(DefaultBodyLimit::max(64 << 20)))
+        .route("/p/{project}/videos/{hash}", put(put_video).get(get_video).layer(DefaultBodyLimit::max(256 << 20)))
         .route("/p/{project}/runs", get(list_runs))
         .route("/p/{project}/runs/{id}", put(put_run).get(run_page).layer(DefaultBodyLimit::max(256 << 20)))
         .route("/p/{project}/runs/{id}/run.json", get(run_json))
@@ -240,6 +250,57 @@ async fn get_media(State(s): State<Arc<AppState>>, Path((project, hash)): Path<(
     }
 }
 
+async fn put_video(State(s): State<Arc<AppState>>, Path((project, hash)): Path<(String, String)>, headers: HeaderMap, q: Query1, body: Bytes) -> Response {
+    check!(s, project, headers, q.0, Need::Write);
+    if !is_hash(&hash) {
+        return err(StatusCode::BAD_REQUEST, "the video name must be the lowercase hex sha256 of the bytes");
+    }
+    if sha256_hex(&body) != hash {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "the bytes do not hash to the name");
+    }
+    if let Some(keep) = s.video_keep {
+        s.store.prune_videos(&project, keep);
+    }
+    match s.store.put_video(&project, &hash, &body) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+/// The byte range a `Range` header asks for, as `(first, last)`. Players ask
+/// for one range at a time; anything else is `None`, and gets the whole file.
+fn byte_range(header: &str, len: usize) -> Option<(usize, usize)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let end = len.checked_sub(1)?;
+    let (first, last) = match (first, last) {
+        ("", n) => (len.saturating_sub(n.parse().ok()?), end),
+        (f, "") => (f.parse().ok()?, end),
+        (f, l) => (f.parse().ok()?, l.parse::<usize>().ok()?.min(end)),
+    };
+    (first <= last).then_some((first, last))
+}
+
+async fn get_video(State(s): State<Arc<AppState>>, Path((project, hash)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
+    check!(s, project, headers, q.0, Need::Read);
+    if !is_hash(&hash) {
+        return err(StatusCode::BAD_REQUEST, "bad video name");
+    }
+    let Ok(bytes) = std::fs::read(s.store.video_path(&project, &hash)) else {
+        return err(StatusCode::NOT_FOUND, "no such video; videos expire");
+    };
+    let common = (safe_headers("video/mp4", "private, max-age=86400"), [(header::ACCEPT_RANGES, "bytes")]);
+    // Safari plays a video only from a server that answers ranges.
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| byte_range(r, bytes.len()));
+    match range {
+        Some((first, last)) => {
+            let content_range = format!("bytes {first}-{last}/{}", bytes.len());
+            let part = Bytes::from(bytes).slice(first..=last);
+            (StatusCode::PARTIAL_CONTENT, common, [(header::CONTENT_RANGE, content_range)], part).into_response()
+        }
+        None => (common, bytes).into_response(),
+    }
+}
+
 async fn put_run(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1, body: Bytes) -> Response {
     check!(s, project, headers, q.0, Need::Write);
     if !is_name(&id) {
@@ -302,7 +363,7 @@ async fn project_page(State(s): State<Arc<AppState>>, Path(project): Path<String
 async fn run_page(State(s): State<Arc<AppState>>, Path((project, id)): Path<(String, String)>, headers: HeaderMap, q: Query1) -> Response {
     let ok = check!(s, project, headers, q.0, Need::Read);
     match s.store.run(&project, &id) {
-        Some(r) => with_cookie(Html(html::run(&project, &r)).into_response(), &project, &q.0, &ok),
+        Some(r) => with_cookie(Html(html::run(&project, &r, |h| is_hash(h) && s.store.video_path(&project, h).is_file())).into_response(), &project, &q.0, &ok),
         None => err(StatusCode::NOT_FOUND, "no such run"),
     }
 }
@@ -394,6 +455,7 @@ mod tests {
             viewers: vec!["shop=viewer-token".into()],
             projects_file: None,
             main_branch: "main".into(),
+            video_days: 30,
             fonts: vec![],
         };
         (router(args.into_state().unwrap()), dir)
@@ -425,6 +487,47 @@ mod tests {
         assert_eq!((status, got), (StatusCode::OK, bytes));
         assert_eq!(call(&app, "GET", &format!("/p/other/media/{hash}"), Some("writer-token"), vec![]).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(call(&app, "GET", "/p/shop/media/..%2Fx", Some("writer-token"), vec![]).await.0, StatusCode::BAD_REQUEST);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reads_the_ranges_players_ask_for() {
+        assert_eq!(byte_range("bytes=0-", 10), Some((0, 9)));
+        assert_eq!(byte_range("bytes=2-3", 10), Some((2, 3)));
+        assert_eq!(byte_range("bytes=2-99", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=-4", 10), Some((6, 9)));
+        assert_eq!(byte_range("bytes=10-", 10), None);
+        assert_eq!(byte_range("bytes=0-", 0), None);
+        assert_eq!(byte_range("bytes=0-1,4-5", 10), None);
+    }
+
+    #[tokio::test]
+    async fn videos_need_a_token_and_show_on_the_run_until_they_expire() {
+        let (app, dir) = app();
+        let bytes = b"not really an mp4".to_vec();
+        let hash = sha256_hex(&bytes);
+        let uri = format!("/p/shop/videos/{hash}");
+        assert_eq!(call(&app, "PUT", &uri, Some("viewer-token"), bytes.clone()).await.0, StatusCode::UNAUTHORIZED, "viewers cannot write");
+        assert_eq!(call(&app, "PUT", &uri, Some("writer-token"), b"other".to_vec()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(call(&app, "PUT", &uri, Some("writer-token"), bytes.clone()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "GET", &uri, None, vec![]).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, "GET", &uri, Some("viewer-token"), vec![]).await, (StatusCode::OK, bytes));
+        let req = Request::builder().uri(&uri).header("authorization", "Bearer viewer-token").header("range", "bytes=4-9");
+        let resp = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.headers()["content-range"], "bytes 4-9/17");
+        assert_eq!(axum::body::to_bytes(resp.into_body(), 99).await.unwrap(), "really");
+
+        let upload = serde_json::json!({
+            "run_id": "r1", "branch": "main", "commit": "abc1234",
+            "videos": [{"scenario_id": "f.feature:1", "hash": hash}],
+        });
+        let (status, _) = call(&app, "PUT", "/p/shop/runs/r1", Some("writer-token"), serde_json::to_vec(&upload).unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+        let page = |body: Vec<u8>| String::from_utf8(body).unwrap();
+        assert!(page(call(&app, "GET", "/p/shop/runs/r1", Some("viewer-token"), vec![]).await.1).contains(&format!("src=\"{uri}\"")));
+        std::fs::remove_file(dir.join(format!("projects/shop/videos/{hash}.mp4"))).unwrap();
+        assert!(page(call(&app, "GET", "/p/shop/runs/r1", Some("viewer-token"), vec![]).await.1).contains("has expired"));
         std::fs::remove_dir_all(dir).ok();
     }
 

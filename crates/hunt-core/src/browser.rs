@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +34,10 @@ pub struct BrowserConfig {
     /// e.g. `["--cdp", "9222"]`, `["--headed"]`, `["--proxy", "http://..."]`.
     #[serde(default)]
     pub args: Vec<String>,
+    /// Record a video of every Scenario that opens a browser. Videos are kept
+    /// only on the hosted service, so without one nothing is recorded.
+    #[serde(default = "default_video")]
+    pub video: bool,
 }
 
 impl Default for BrowserConfig {
@@ -40,8 +46,13 @@ impl Default for BrowserConfig {
             adapter: default_adapter(),
             command: default_command(),
             args: Vec::new(),
+            video: default_video(),
         }
     }
+}
+
+fn default_video() -> bool {
+    true
 }
 
 fn default_adapter() -> String {
@@ -114,6 +125,20 @@ struct Session {
     opened: bool,
     trace: Option<StepTrace>,
     shots: usize,
+    /// The file being recorded, once recording has started.
+    video: Option<PathBuf>,
+}
+
+/// Starting and stopping a recording must not hold a Scenario up for long.
+const VIDEO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Enough to follow a person's pace, and half the default's encoding work.
+const VIDEO_FPS: &str = "15";
+
+/// A finished recording of one Scenario's browser.
+#[derive(Debug, Clone)]
+pub struct Video {
+    pub scenario_id: String,
+    pub path: PathBuf,
 }
 
 /// The agent-browser Browser Adapter.
@@ -122,6 +147,11 @@ pub struct AgentBrowser {
     run_id: String,
     artifacts: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Where recordings go until they are uploaded. `None` records nothing.
+    video_dir: Option<PathBuf>,
+    videos: Mutex<Vec<Video>>,
+    /// A machine that cannot record says so once, not once per Scenario.
+    video_warned: AtomicBool,
 }
 
 impl AgentBrowser {
@@ -131,6 +161,56 @@ impl AgentBrowser {
             run_id: run_id.to_string(),
             artifacts: artifacts.to_path_buf(),
             sessions: Mutex::default(),
+            video_dir: None,
+            videos: Mutex::default(),
+            video_warned: AtomicBool::new(false),
+        }
+    }
+
+    /// Records every Scenario's browser into `dir`. The caller owns the
+    /// directory: it uploads the files and deletes them.
+    pub fn with_video(mut self, dir: PathBuf) -> Self {
+        self.video_dir = Some(dir);
+        self
+    }
+
+    /// The recordings of the Scenarios that ended so far.
+    pub async fn take_videos(&self) -> Vec<Video> {
+        std::mem::take(&mut *self.videos.lock().await)
+    }
+
+    fn warn_video(&self, message: &str) {
+        if !self.video_warned.swap(true, Ordering::Relaxed) {
+            eprintln!("hunt: no browser video: {message}");
+        }
+    }
+
+    /// Runs `record <args>`, giving up after [`VIDEO_TIMEOUT`].
+    async fn record(&self, session: &str, args: &[&str]) -> Result<Value, RpcError> {
+        let args: Vec<String> = std::iter::once("record")
+            .chain(args.iter().copied())
+            .map(String::from)
+            .collect();
+        tokio::time::timeout(VIDEO_TIMEOUT, self.exec(session, &args))
+            .await
+            .unwrap_or_else(|_| Err(failure("agent-browser record timed out".into())))
+    }
+
+    /// Starts recording a session. A failure never fails the Step.
+    async fn start_video(&self, session: &str) -> Option<PathBuf> {
+        let path = self.video_dir.as_ref()?.join(format!("{session}.mp4"));
+        match self
+            .record(
+                session,
+                &["start", &path.display().to_string(), "--fps", VIDEO_FPS],
+            )
+            .await
+        {
+            Ok(_) => Some(path),
+            Err(e) => {
+                self.warn_video(&e.message);
+                None
+            }
         }
     }
 
@@ -139,18 +219,24 @@ impl AgentBrowser {
     pub async fn step_started(&self, scenario_id: &str, trace_id: &str, trace: &StepTrace) {
         let session = {
             let mut sessions = self.sessions.lock().await;
-            let s = sessions.entry(scenario_id.to_string()).or_insert_with(|| Session {
-                name: format!("hunt-{}-{}", self.run_id, &trace_id[..12]),
-                opened: false,
-                trace: None,
-                shots: 0,
-            });
+            let s = sessions
+                .entry(scenario_id.to_string())
+                .or_insert_with(|| Session {
+                    name: format!("hunt-{}-{}", self.run_id, &trace_id[..12]),
+                    opened: false,
+                    trace: None,
+                    shots: 0,
+                    video: None,
+                });
             s.trace = Some(trace.clone());
             s.opened.then(|| s.name.clone())
         };
         if let Some(name) = session {
             if let Err(e) = self.set_headers(&name, trace).await {
-                eprintln!("hunt: cannot set trace headers on browser {name}: {}", e.message);
+                eprintln!(
+                    "hunt: cannot set trace headers on browser {name}: {}",
+                    e.message
+                );
             }
         }
     }
@@ -159,17 +245,33 @@ impl AgentBrowser {
     pub async fn scenario_ended(&self, scenario_id: &str) {
         let session = self.sessions.lock().await.remove(scenario_id);
         if let Some(Session {
-            name, opened: true, ..
+            name,
+            opened: true,
+            video,
+            ..
         }) = session
         {
+            if let Some(path) = video {
+                match self.record(&name, &["stop"]).await {
+                    Ok(_) if path.is_file() => self.videos.lock().await.push(Video {
+                        scenario_id: scenario_id.to_string(),
+                        path,
+                    }),
+                    Ok(_) => self.warn_video("agent-browser wrote no file"),
+                    Err(e) => self.warn_video(&e.message),
+                }
+            }
             let _ = self.exec(&name, &["close".into()]).await;
         }
     }
 
     async fn set_headers(&self, session: &str, trace: &StepTrace) -> Result<Value, RpcError> {
         let headers = json!({ "traceparent": trace.traceparent, "baggage": trace.baggage });
-        self.exec(session, &["set".into(), "headers".into(), headers.to_string()])
-            .await
+        self.exec(
+            session,
+            &["set".into(), "headers".into(), headers.to_string()],
+        )
+        .await
     }
 
     /// Runs one agent-browser command in `session` and returns its `data`.
@@ -226,8 +328,10 @@ impl AgentBrowser {
             if let Some(trace) = &trace {
                 self.set_headers(&name, trace).await?;
             }
+            let video = self.start_video(&name).await;
             if let Some(s) = self.sessions.lock().await.get_mut(scenario_id) {
                 s.opened = true;
+                s.video = video;
             }
         }
         Ok(name)
@@ -341,7 +445,10 @@ impl AgentBrowser {
 
     /// Where a Screen's screenshot goes for this run.
     pub fn screen_path(&self, scenario_id: &str, file: &str) -> PathBuf {
-        self.artifacts.join(slug(scenario_id)).join("screens").join(file)
+        self.artifacts
+            .join(slug(scenario_id))
+            .join("screens")
+            .join(file)
     }
 
     /// Handles a `browser.*` call from a Step.
@@ -372,7 +479,8 @@ impl AgentBrowser {
             "browser.click" => self.exec(&session, &target()?.args("click", None)).await,
             "browser.fill" => {
                 let value = str_param("value")?;
-                self.exec(&session, &target()?.args("fill", Some(&value))).await
+                self.exec(&session, &target()?.args("fill", Some(&value)))
+                    .await
             }
             "browser.press" => {
                 let key = str_param("key")?;
@@ -381,7 +489,8 @@ impl AgentBrowser {
             "browser.text" => {
                 let data = match target()? {
                     Target::Css(css) | Target::CssObj { css } => {
-                        self.exec(&session, &["get".into(), "text".into(), css]).await?
+                        self.exec(&session, &["get".into(), "text".into(), css])
+                            .await?
                     }
                     other => self.exec(&session, &other.args("text", None)).await?,
                 };
@@ -429,7 +538,10 @@ impl AgentBrowser {
                 self.exec(&session, &args).await?;
                 Ok(json!({ "path": path }))
             }
-            "browser.vitals" => self.exec(&session, &["vitals".into(), "--json".into()]).await,
+            "browser.vitals" => {
+                self.exec(&session, &["vitals".into(), "--json".into()])
+                    .await
+            }
             "browser.a11y" => self.exec(&session, &["a11y".into(), "--json".into()]).await,
             other => Err(RpcError {
                 code: RpcError::METHOD_NOT_FOUND,
@@ -470,7 +582,13 @@ pub(crate) fn slug(scenario_id: &str) -> String {
 
 pub(crate) fn slug_str(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .split('-')
         .filter(|p| !p.is_empty())
@@ -484,13 +602,17 @@ mod tests {
 
     #[test]
     fn maps_targets_to_agent_browser_args() {
-        let t: Target = serde_json::from_value(json!({"role": "button", "name": "Sign up"})).unwrap();
+        let t: Target =
+            serde_json::from_value(json!({"role": "button", "name": "Sign up"})).unwrap();
         assert_eq!(
             t.args("click", None),
             ["find", "role", "button", "click", "--name", "Sign up"]
         );
         let t: Target = serde_json::from_value(json!({"label": "Email"})).unwrap();
-        assert_eq!(t.args("fill", Some("a@b.c")), ["find", "label", "Email", "fill", "a@b.c"]);
+        assert_eq!(
+            t.args("fill", Some("a@b.c")),
+            ["find", "label", "Email", "fill", "a@b.c"]
+        );
         let t: Target = serde_json::from_value(json!("button.primary")).unwrap();
         assert_eq!(t.args("click", None), ["click", "button.primary"]);
     }
