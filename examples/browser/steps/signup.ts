@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync } from "node:fs";
@@ -9,7 +10,7 @@ const PAGE = `<!doctype html>
   <h1>Sign up</h1>
   <form id="f">
     <label for="name">Name</label>
-    <input id="name" name="name">
+    <input id="name" name="name" placeholder="Your name" data-testid="name">
     <button type="submit">Sign up</button>
   </form>
   <p id="out" role="status"></p>
@@ -90,4 +91,47 @@ Then("I take a screenshot", async (ctx) => {
 
 After((ctx) => {
   app(ctx).server?.close();
+});
+
+When("I use every kind of target", async (ctx) => {
+  const { browser } = ctx;
+  const value = () => browser.eval<string>("document.getElementById('name').value");
+  for (const [target, name] of [
+    ["#name", "css"],
+    [{ css: "#name" }, "css object"],
+    [{ label: "Name" }, "label"],
+    [{ placeholder: "Your name" }, "placeholder"],
+    [{ testid: "name" }, "testid"],
+  ] as const) {
+    await browser.fill(target, name);
+    assert.equal(await value(), name);
+  }
+  assert.equal(await browser.text({ role: "heading", name: "Sign up" }), "Sign up");
+  await browser.click("#name");
+  await browser.press("Enter");
+  await browser.waitFor({ text: "Welcome, testid" });
+  await browser.waitFor({ css: "#out" });
+  await browser.click({ text: "Sign up" });
+  assert.equal(await browser.url(), app(ctx).url);
+  await assert.rejects(browser.eval("(() => { throw new Error('from the page') })()"), /from the page/);
+});
+
+Then("the page can be read, measured and audited", async (ctx) => {
+  const { browser } = ctx;
+  const all = (await browser.snapshot()) as { snapshot: string };
+  assert.match(all.snapshot, /heading "Sign up"/);
+  const interactive = (await browser.snapshot({ interactive: true })) as { snapshot: string };
+  assert.match(interactive.snapshot, /button "Sign up"/);
+  // agent-browser reloads the page to measure it.
+  const vitals = (await browser.vitals()) as { ttfb: number };
+  assert.equal(typeof vitals.ttfb, "number");
+  const audit = (await browser.a11y()) as { counts: { passes: number }; violations: { id: string }[] };
+  assert.ok(audit.counts.passes > 0);
+  assert.ok(audit.violations.some((v) => v.id === "html-has-lang"));
+});
+
+Then("a Screen shows the page and leaves it as it was", async (ctx) => {
+  const first = await ctx.screen("sign-up", "form", { mask: ["#out"], full: true });
+  assert.ok(first.outcome === "written" || first.outcome === "matched" || first.outcome === "updated");
+  assert.equal(await ctx.browser.text("#out"), "Welcome, testid");
 });

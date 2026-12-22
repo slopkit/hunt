@@ -3,7 +3,7 @@
 # examples/hosted on "machine A" (the Reference Environment), upload, read the
 # Experience Map and the Run Overview, then show that "machine B", which has
 # only the committed .snap files, verifies screenshots through the service
-# where a machine without a [server] reports them unverified.
+# where a machine without a [server] fails because it cannot compare them.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -102,11 +102,17 @@ machine "$work/c" no
 for m in b c; do cp -r "$work/a/features/__snapshots__" "$work/$m/features/"; done
 [ ! -e "$work/b/.hunt" ] || fail "B must start without media"
 
-# The page changed (HOSTED_ACCENT): C has no server and cannot tell, B can.
+# The page changed (HOSTED_ACCENT): C has no server, so it
+# fails without a comparison; B compares.
 export HOSTED_ACCENT="#cc2222"
 run "$work/c" run
-expect 0 "3 unverified" "C (no server): screenshots are unverified"
+expect 1 "Baseline image .* is not in" "C (no server): a changed screenshot without its Baseline image fails"
+grep -q "accept this screenshot with hunt run -u" <<<"$out" || fail "C must say how to go on"
 [ -z "$(find "$work/c/.hunt" -name videos.json)" ] || fail "without a server nothing is recorded"
+cp -r "$work/c" "$work/c2"
+run "$work/c2" run -u
+expect 0 "3 updated" "C (no server): hunt run -u accepts them"
+(unset HOSTED_ACCENT; "$hunt" -C "$work/c" run >/dev/null 2>&1) || fail "C: unchanged screenshots pass without their images"
 run "$work/b" run
 expect 1 "fetched 3 Baseline image" "B (server): Baseline images fetched"
 grep -q "2 failed" <<<"$out" || { echo "$out"; fail "B should verify, and fail, the changed screenshots (a failing Step skips the rest of its Scenario)"; }
@@ -120,12 +126,12 @@ run_b="$(ls "$work/b/.hunt/runs")"
 # before and after.
 [ "$(api "$url/p/shop/map.json" | jq '.runs | length')" = 1 ] || fail "only main runs build the map"
 svg="$(curl -sS "$url/p/shop/runs/$run_b/overview.svg")"   # no token: the run id is the capability
-grep -q "<svg" <<<"$svg" && grep -q "FAILED" <<<"$svg" || fail "overview.svg says FAILED"
+grep -q "<svg" <<<"$svg" && grep -q ">Failed<" <<<"$svg" || fail "overview.svg says Failed"
 [ "$(grep -o 'data:image/png;base64' <<<"$svg" | wc -l)" = 4 ] || fail "overview has before and after for 2 changes"
 grep -q "feature/accent" <<<"$svg" || fail "overview names the branch"
 [ "$(curl -s -o /dev/null -w '%{content_type}' "$url/p/shop/runs/$run_b/overview.svg")" = "image/svg+xml" ] || fail "svg content type"
-ok "Run Overview SVG: FAILED, 2 before-and-after pairs, public by run id"
-curl -sS "$url/p/shop/runs/$run_a/overview.svg" | grep -q "PASSED" || fail "A's overview says PASSED"
+ok "Run Overview SVG: Failed, 2 before-and-after pairs, public by run id"
+curl -sS "$url/p/shop/runs/$run_a/overview.svg" | grep -q ">Passed<" || fail "A's overview says Passed"
 if [ ${#font_args[@]} -gt 0 ]; then
   curl -sS -o "$work/o.png" "$url/p/shop/runs/$run_b/overview.png"
   [ "$(head -c 4 "$work/o.png" | tail -c 3)" = "PNG" ] || fail "overview.png is a PNG"

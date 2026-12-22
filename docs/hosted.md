@@ -43,7 +43,7 @@ project = "shop"
 # token_env = "HUNT_TOKEN"     # the token is read from this variable, never from the file
 ```
 
-- `hunt run` downloads the Baseline images (the `image sha256:` entries of the committed `.snap` files) that this machine lacks, then verifies screenshots against them. Without `[server]`, or for images the service does not have, a changed screenshot is "unverified" and does not fail. If the service cannot be reached, the run goes on and says so.
+- `hunt run` downloads the Baseline images (the `image sha256:` entries of the committed `.snap` files) that this machine lacks, then verifies screenshots against them. Without `[server]`, or for images the service does not have, a changed screenshot fails its Step, because Hunt has nothing to compare it with; an unchanged one still matches by its hash. If the service cannot be reached, the run goes on and says so.
 - `hunt run -u` (and any run that writes Snapshots) sends the new Baseline images to the service. Commit the `.snap` files; merging the MR is what accepts the change.
 - With `[server]` set, `hunt run` also keeps `messages.ndjson` (Cucumber Messages) in the run's artifacts directory, for `hunt upload`.
 

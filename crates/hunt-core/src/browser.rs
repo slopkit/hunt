@@ -1,14 +1,17 @@
 //! Hunt's browser API, served to Steps as `browser.*` core services, and the
-//! agent-browser Browser Adapter behind it.
+//! Browser Adapters behind it: agent-browser (a command per call) and
+//! Playwright ([`crate::playwright`], one process per run). Both take
+//! agent-browser's commands, so everything above [`Browser::exec`] is shared.
 //!
-//! Each Scenario run gets its own agent-browser session (an isolated browser
-//! with its own cookies and tabs). Before every Step the session's extra HTTP
+//! Each Scenario run gets its own browser session (an isolated browser with
+//! its own cookies and tabs). Before every Step the session's extra HTTP
 //! headers are set to that Step's `traceparent` and `baggage`, so every request
 //! the page makes is tied to the Step that caused it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -17,6 +20,8 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
+use crate::page_clock::{self, Cdp, PageClock};
+use crate::playwright::Playwright;
 use crate::protocol::RpcError;
 use crate::trace::StepTrace;
 
@@ -24,12 +29,15 @@ use crate::trace::StepTrace;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserConfig {
-    /// Browser Adapter. Only `agent-browser` exists in v1.
-    #[serde(default = "default_adapter")]
-    pub adapter: String,
-    /// Command that runs agent-browser.
-    #[serde(default = "default_command")]
+    #[serde(default)]
+    pub adapter: Adapter,
+    /// Command that runs agent-browser, or the Node.js that runs Playwright.
+    /// Default: `agent-browser` or `node`.
+    #[serde(default)]
     pub command: Vec<String>,
+    /// Which browser Playwright drives.
+    #[serde(default)]
+    pub engine: Option<Engine>,
     /// Extra global flags for every call: the Browser Host and launch options,
     /// e.g. `["--cdp", "9222"]`, `["--headed"]`, `["--proxy", "http://..."]`.
     #[serde(default)]
@@ -43,8 +51,9 @@ pub struct BrowserConfig {
 impl Default for BrowserConfig {
     fn default() -> Self {
         BrowserConfig {
-            adapter: default_adapter(),
-            command: default_command(),
+            adapter: Adapter::default(),
+            command: Vec::new(),
+            engine: None,
             args: Vec::new(),
             video: default_video(),
         }
@@ -55,11 +64,44 @@ fn default_video() -> bool {
     true
 }
 
-fn default_adapter() -> String {
-    "agent-browser".into()
+/// `[browser] adapter`: what drives the browser.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Adapter {
+    #[default]
+    AgentBrowser,
+    Playwright,
 }
-fn default_command() -> Vec<String> {
-    vec!["agent-browser".into()]
+
+/// `[browser] engine`, for Playwright.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    #[default]
+    Chromium,
+    Firefox,
+    Webkit,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Chromium => "chromium",
+            Engine::Firefox => "firefox",
+            Engine::Webkit => "webkit",
+        }
+    }
+}
+
+impl BrowserConfig {
+    /// `command`, or the Adapter's default.
+    pub(crate) fn command(&self) -> Vec<String> {
+        match (self.command.is_empty(), self.adapter) {
+            (false, _) => self.command.clone(),
+            (true, Adapter::AgentBrowser) => vec!["agent-browser".into()],
+            (true, Adapter::Playwright) => vec!["node".into()],
+        }
+    }
 }
 
 /// How a Step points at an element. A plain string is a CSS selector.
@@ -127,6 +169,10 @@ struct Session {
     shots: usize,
     /// The file being recorded, once recording has started.
     video: Option<PathBuf>,
+    /// Where a Clock Shift put this Scenario's pages. `None` until one did.
+    clock: Option<PageClock>,
+    /// The connection that moves agent-browser's pages.
+    cdp: Option<Arc<Cdp>>,
 }
 
 /// Starting and stopping a recording must not hold a Scenario up for long.
@@ -141,9 +187,11 @@ pub struct Video {
     pub path: PathBuf,
 }
 
-/// The agent-browser Browser Adapter.
-pub struct AgentBrowser {
+/// The browsers of a run, one session per Scenario.
+pub struct Browser {
     config: BrowserConfig,
+    /// The Playwright process, when that is the Adapter.
+    playwright: Option<Playwright>,
     run_id: String,
     artifacts: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
@@ -154,10 +202,14 @@ pub struct AgentBrowser {
     video_warned: AtomicBool,
 }
 
-impl AgentBrowser {
-    pub fn new(config: BrowserConfig, run_id: &str, artifacts: &Path) -> Self {
-        AgentBrowser {
+impl Browser {
+    /// `root` is hunt.toml's directory, where Playwright is looked up.
+    pub fn new(config: BrowserConfig, root: &Path, run_id: &str, artifacts: &Path) -> Self {
+        let playwright =
+            (config.adapter == Adapter::Playwright).then(|| Playwright::new(&config, root));
+        Browser {
             config,
+            playwright,
             run_id: run_id.to_string(),
             artifacts: artifacts.to_path_buf(),
             sessions: Mutex::default(),
@@ -193,7 +245,7 @@ impl AgentBrowser {
             .collect();
         tokio::time::timeout(VIDEO_TIMEOUT, self.exec(session, &args))
             .await
-            .unwrap_or_else(|_| Err(failure("agent-browser record timed out".into())))
+            .unwrap_or_else(|_| Err(failure("recording timed out".into())))
     }
 
     /// Starts recording a session. A failure never fails the Step.
@@ -227,6 +279,8 @@ impl AgentBrowser {
                     trace: None,
                     shots: 0,
                     video: None,
+                    clock: None,
+                    cdp: None,
                 });
             s.trace = Some(trace.clone());
             s.opened.then(|| s.name.clone())
@@ -257,7 +311,7 @@ impl AgentBrowser {
                         scenario_id: scenario_id.to_string(),
                         path,
                     }),
-                    Ok(_) => self.warn_video("agent-browser wrote no file"),
+                    Ok(_) => self.warn_video("the browser wrote no file"),
                     Err(e) => self.warn_video(&e.message),
                 }
             }
@@ -274,11 +328,13 @@ impl AgentBrowser {
         .await
     }
 
-    /// Runs one agent-browser command in `session` and returns its `data`.
+    /// Runs one command in `session` and returns its `data`.
     async fn exec(&self, session: &str, args: &[String]) -> Result<Value, RpcError> {
-        let (program, base) = self
-            .config
-            .command
+        if let Some(playwright) = &self.playwright {
+            return playwright.exec(session, args).await.map_err(failure);
+        }
+        let command = self.config.command();
+        let (program, base) = command
             .split_first()
             .ok_or_else(|| failure("empty browser command".into()))?;
         let output = Command::new(program)
@@ -333,8 +389,52 @@ impl AgentBrowser {
                 s.opened = true;
                 s.video = video;
             }
+            self.apply_clock(scenario_id, &name).await?;
         }
         Ok(name)
+    }
+
+    /// Moves the wall clock a Scenario's pages see. Before the Scenario opens
+    /// a browser this only remembers it.
+    async fn set_clock(&self, scenario_id: &str, clock: PageClock) -> Result<(), RpcError> {
+        let (name, opened) = {
+            let mut sessions = self.sessions.lock().await;
+            let s = sessions
+                .get_mut(scenario_id)
+                .ok_or_else(|| failure(format!("no running Scenario {scenario_id}")))?;
+            s.clock = Some(clock);
+            (s.name.clone(), s.opened)
+        };
+        if opened {
+            self.apply_clock(scenario_id, &name).await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_clock(&self, scenario_id: &str, name: &str) -> Result<(), RpcError> {
+        let (clock, cdp) = match self.sessions.lock().await.get(scenario_id) {
+            Some(s) => (s.clock, s.cdp.clone()),
+            None => (None, None),
+        };
+        let Some(clock) = clock else {
+            return Ok(());
+        };
+        if self.playwright.is_some() {
+            let args = ["clock".into(), page_clock::script(clock)];
+            return self.exec(name, &args).await.map(|_| ());
+        }
+        if let Some(cdp) = cdp {
+            return cdp.set(clock).await.map_err(failure);
+        }
+        let data = self.exec(name, &["get".into(), "cdp-url".into()]).await?;
+        let url = data.get("cdpUrl").and_then(Value::as_str).ok_or_else(|| {
+            failure("agent-browser gave no DevTools URL, so the browser's clock cannot move".into())
+        })?;
+        let cdp = Cdp::connect(url, clock).await.map_err(failure)?;
+        if let Some(s) = self.sessions.lock().await.get_mut(scenario_id) {
+            s.cdp = Some(Arc::new(cdp));
+        }
+        Ok(())
     }
 
     async fn screenshot_path(&self, scenario_id: &str, name: Option<&str>) -> PathBuf {
@@ -458,6 +558,11 @@ impl AgentBrowser {
             .and_then(Value::as_str)
             .ok_or_else(|| failure("browser call without scenarioId".into()))?
             .to_string();
+        if method == "browser.clock" {
+            let clock =
+                serde_json::from_value(params).map_err(|e| failure(format!("bad clock: {e}")))?;
+            return self.set_clock(&scenario, clock).await.map(|()| Value::Null);
+        }
         let session = self.session(&scenario).await?;
         let target = || -> Result<Target, RpcError> {
             serde_json::from_value(params.get("target").cloned().unwrap_or(Value::Null))
@@ -552,7 +657,7 @@ impl AgentBrowser {
     }
 }
 
-/// agent-browser returns text in a few shapes; take the first string.
+/// Text comes back in a few shapes; take the first string.
 fn pick_text(data: &Value) -> String {
     match data {
         Value::String(s) => s.clone(),

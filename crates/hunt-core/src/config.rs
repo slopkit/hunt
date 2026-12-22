@@ -19,7 +19,7 @@
 //! project = "shop"
 //! # token_env = "HUNT_TOKEN"       # where the project token is read from
 //!
-//! [data_sources.app]               # optional: read-only Postgres for Steps (ctx.db)
+//! [data_sources.app]               # optional: read-only Postgres, MySQL or MariaDB for Steps (ctx.db)
 //! url_env = "APP_DATABASE_URL"     # or `url = "postgres://readonly@host/db"`
 //! # statement_timeout_secs = 10    # max_rows = 1000    tls_ca_file = "ca.pem"
 //!
@@ -29,7 +29,7 @@
 //! # keys = ["hunt.run", "hunt.scenario", "hunt.step"]   # the Sensors' STALKER_COVERAGE_KEYS
 //!
 //! [browser]                        # optional
-//! adapter = "agent-browser"
+//! adapter = "agent-browser"        # or "playwright", with engine = "chromium", "firefox" or "webkit"
 //! args = ["--headed"]              # Browser Host and launch flags
 //! # video = true                   # Scenario Videos, kept on the hosted service only
 //!
@@ -113,7 +113,7 @@ pub struct SnapshotSettings {
     #[serde(default = "default_media")]
     pub media: PathBuf,
     /// Percent of pixels a screenshot may differ from its Baseline and still
-    /// match (after agent-browser's color threshold).
+    /// match (after the Browser Adapter's color threshold).
     #[serde(default)]
     pub tolerance_percent: f64,
 }

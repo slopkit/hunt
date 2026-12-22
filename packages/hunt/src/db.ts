@@ -13,7 +13,7 @@ export type Row = Record<string, unknown>;
 export interface DataSource {
   /**
    * Runs one query and returns its rows as objects. `params` fill `$1`, `$2`...
-   * and are sent as text, so the server converts them to the type the query
+   * (`?` on MySQL) and are sent as text, so the server converts them to the type the query
    * expects (`where id = $1` with `42` or `"42"`). Objects and arrays are sent
    * as JSON text.
    */

@@ -11,7 +11,7 @@ mod tape_cmd;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hunt_core::config::Config;
-use hunt_core::browser::AgentBrowser;
+use hunt_core::browser::Browser;
 use hunt_core::host::{CoreServices, StepHost};
 use hunt_core::services::HuntServices;
 use hunt_core::snapshots::{Snapshots, Update};
@@ -714,7 +714,7 @@ fn shown(path: &Path) -> String {
 }
 
 /// Downloads Baseline images this machine lacks from the hosted service, so
-/// screenshots are verified rather than "unverified". Never fails the run.
+/// changed screenshots can be compared. Never fails the run itself.
 async fn fetch_baseline(config: &Config) {
     let client = match hunt_remote::Client::from_config(config) {
         Ok(Some(c)) => c,
@@ -729,7 +729,7 @@ async fn fetch_baseline(config: &Config) {
                 eprintln!("hunt: fetched {} Baseline image(s) from the hosted service", r.fetched);
             }
             if !r.missing.is_empty() {
-                eprintln!("hunt: {} Baseline image(s) are not on the hosted service; their screenshots stay unverified", r.missing.len());
+                eprintln!("hunt: {} Baseline image(s) are not on the hosted service; a Screen that changed fails without its image", r.missing.len());
             }
         }
         Ok(Err(e)) => eprintln!("hunt: cannot fetch Baseline images: {e:#}"),
@@ -797,7 +797,7 @@ fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
 
 fn services(config: &Config, run_id: &str, update: Update, video_dir: Option<PathBuf>) -> Result<HuntServices> {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
-    let browser = AgentBrowser::new(config.browser.clone(), run_id, &artifacts);
+    let browser = Browser::new(config.browser.clone(), &config.root, run_id, &artifacts);
     Ok(HuntServices::new(
         match video_dir {
             Some(dir) => browser.with_video(dir),

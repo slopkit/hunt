@@ -6,10 +6,13 @@
  * databases and browsers move together. A Scenario that shifted the clock is
  * reset when it ends, even when a Step failed.
  *
- * Built-in driver:
+ * Built-in drivers:
  * - `jetlag`: every Jetlag API in `HUNT_JETLAG_URLS` (comma-separated, or
  *   `JETLAG_URL`), Target `HUNT_JETLAG_TARGET` (default `child`, the program
  *   a `jetlag run --listen` started).
+ * - `browser`: the pages of the Scenario's own browser. It joins every Clock
+ *   Shift, but does not count as a driver on its own: moving only the browser
+ *   would leave the product behind.
  *
  * A product can add its own with `ClockDriver(...)` in a Step file, for
  * example one that calls the product's "set time" endpoint.
@@ -90,7 +93,74 @@ export function jetlagDriver(urls: string[], target: string): ClockDriverDefinit
   };
 }
 
-/** The drivers a Clock Shift goes to: Jetlag when configured, then custom ones. */
+const UNITS: Record<string, number> = {
+  ns: 1e-6,
+  us: 1e-3,
+  µs: 1e-3,
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
+/** Milliseconds in a Jetlag duration (`"1d12h"`, `"-2h"`). */
+export function offsetMs(offset: Offset): number {
+  const [, sign, rest] = /^\s*([+-]?)(.*?)\s*$/s.exec(offset)!;
+  if (rest === "0") return 0;
+  let total = 0;
+  const left = rest.replace(/(\d+\.?\d*|\.\d+)(ns|us|µs|ms|s|m|h|d|w)/g, (_, n, unit) => {
+    total += Number(n) * UNITS[unit];
+    return "";
+  });
+  if (rest === "" || left !== "") {
+    throw new Error(`invalid duration ${JSON.stringify(offset)}: write it like 30d, -2h or 1d12h`);
+  }
+  return sign === "-" ? -total : total;
+}
+
+function instantMs(at: string): number {
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) throw new Error(`invalid time ${JSON.stringify(at)}: write it like 2030-01-01T00:00:00Z`);
+  return ms;
+}
+
+/** Where a page's clock stands: ahead of real time, or stopped at an instant. */
+export interface PageClock {
+  offsetMs: number;
+  frozenMs: number | null;
+}
+
+/** The pages of one Scenario's browser. `apply` moves them. */
+export function browserDriver(apply: (clock: PageClock) => Promise<void>): ClockDriverDefinition {
+  let clock: PageClock = { offsetMs: 0, frozenMs: null };
+  const shown = () => clock.frozenMs ?? Date.now() + clock.offsetMs;
+  const set = (next: PageClock) => apply((clock = next));
+  return {
+    name: "browser",
+    async shift({ offset, at, freeze }) {
+      const by = at === undefined ? offsetMs(offset ?? "0") : instantMs(at) - Date.now();
+      await set({ offsetMs: by, frozenMs: freeze ? Date.now() + by : null });
+    },
+    async advance(by) {
+      const ms = offsetMs(by);
+      await set(
+        clock.frozenMs === null
+          ? { offsetMs: clock.offsetMs + ms, frozenMs: null }
+          : { ...clock, frozenMs: clock.frozenMs + ms },
+      );
+    },
+    async freeze(at) {
+      await set({ ...clock, frozenMs: at === undefined ? shown() : instantMs(at) });
+    },
+    async reset() {
+      await set({ offsetMs: 0, frozenMs: null });
+    },
+  };
+}
+
+/** The product's drivers: Jetlag when configured, then custom ones. */
 export function clockDrivers(env: Record<string, string | undefined> = process.env) {
   const drivers: ClockDriverDefinition[] = [];
   const urls = jetlagUrls(env);
@@ -99,8 +169,11 @@ export function clockDrivers(env: Record<string, string | undefined> = process.e
   return drivers;
 }
 
-/** `ctx.clock` for one Scenario. `onShift` is called before the first change. */
-export function makeClock(onShift: () => void): Clock {
+/**
+ * `ctx.clock` for one Scenario. `onShift` is called before the first change;
+ * `browser` moves the Scenario's own pages along with the product.
+ */
+export function makeClock(onShift: () => void, browser: ClockDriverDefinition): Clock {
   async function all(op: (d: ClockDriverDefinition) => Promise<void>) {
     const drivers = clockDrivers();
     if (drivers.length === 0) {
@@ -109,7 +182,7 @@ export function makeClock(onShift: () => void): Clock {
       );
     }
     onShift();
-    await Promise.all(drivers.map(op));
+    await Promise.all([...drivers, browser].map(op));
   }
   const iso = (t: string | Date) => (t instanceof Date ? t.toISOString() : t);
   return {
@@ -119,7 +192,8 @@ export function makeClock(onShift: () => void): Clock {
     freeze: (at) => all((d) => d.freeze(at === undefined ? undefined : iso(at))),
     reset: () => all((d) => d.reset()),
     get drivers() {
-      return clockDrivers().map((d) => d.name);
+      const drivers = clockDrivers();
+      return drivers.length ? [...drivers, browser].map((d) => d.name) : [];
     },
   };
 }

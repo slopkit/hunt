@@ -1,6 +1,6 @@
 /**
  * Hunt's browser API. Steps code against this; a Browser Adapter in the hunt
- * core (agent-browser in v1) drives the real browser. Every Scenario run gets
+ * core (agent-browser or Playwright) drives the real browser. Every Scenario run gets
  * its own browser, and every request it makes carries the running Step's
  * `traceparent` and `baggage`.
  */
@@ -25,7 +25,7 @@ export interface Browser {
   url(): Promise<string>;
   /** Waits until the page shows `text`, matches the URL pattern, or has a CSS match. */
   waitFor(what: { text: string } | { url: string } | { css: string }): Promise<void>;
-  /** Runs JavaScript in the page and returns agent-browser's result. */
+  /** Runs JavaScript in the page and returns its value. */
   eval<T = unknown>(js: string): Promise<T>;
   /** Accessibility tree of the page. */
   snapshot(options?: { interactive?: boolean }): Promise<unknown>;

@@ -23,7 +23,7 @@ import {
   type StepTrace,
 } from "./index.js";
 import { addStub, removeStubs, stubCalls } from "./stubs.js";
-import { makeClock, resetClock } from "./clock.js";
+import { browserDriver, makeClock, resetClock } from "./clock.js";
 import { makeExpect, makeScreen } from "./snapshot.js";
 import { makeBrowser } from "./browser.js";
 import { makeTerminal } from "./terminal.js";
@@ -178,9 +178,12 @@ function makeContext(info: ScenarioInfo): Live {
     expect: makeExpect((method, params) =>
       callCore(method, { scenarioId: info.id, ...(params as object) }),
     ),
-    clock: makeClock(() => {
-      live.clockShifted = true;
-    }),
+    clock: makeClock(
+      () => {
+        live.clockShifted = true;
+      },
+      browserDriver((clock) => callCore("browser.clock", { scenarioId: info.id, ...clock })),
+    ),
   };
   return live;
 }

@@ -6,7 +6,7 @@ Decision record: [ADR 2026-12-20](adr/2026-12-20-tapes-vhs-asciinema-osc133-adr.
 
 ## Needs
 
-`vhs` (with its `ttyd`, `ffmpeg` and Chromium), `asciinema` (2.x or 3.x) and `bash` on `PATH`. A side-by-side video also needs `agg` and `ffmpeg`. The dev shell has all of them. To use other binaries, set `vhs`, `asciinema`, `agg` or `ffmpeg` (each a command list) under `[terminal]`.
+`vhs` (with its `ttyd`, `ffmpeg` and Chromium), `asciinema` (2.x or 3.x) and the Tape's shell (default `bash`) on `PATH`. A side-by-side video also needs `agg` and `ffmpeg`. The dev shell has all of them. To use other binaries, set `vhs`, `asciinema`, `agg` or `ffmpeg` (each a command list) under `[terminal]`.
 
 ## A Tape
 
@@ -38,7 +38,7 @@ Everything else is plain VHS: `Type`, `Enter`, `Sleep`, `Wait`, `Ctrl+C`, `Set .
 - **An expectation** checks the last command submitted before it. Output is the command's text as it ended on screen: a progress bar that redraws one line counts as its last state, and colors are dropped. `Expect` and `ExpectNot` take `"text"` or `/regex/` (Rust regex syntax).
 - **Waiting.** Hunt adds a VHS `Wait@15s` before the first expectation of a command, unless the Tape already waits. The command then finishes before the next one is typed. `wait_secs` changes the timeout, and `0` turns the insert off.
 - **`Output`** lines pick the formats: `.gif`, `.mp4`, `.webm`, `.txt`, `.ascii`, `frames/`, and `.cast`, the format of [VHS PR #706](https://github.com/charmbracelet/vhs/pull/706). VHS does not ship that PR yet, so Hunt writes the `.cast` file itself, at full fidelity. Hunt drops the directory part and writes everything to the run's directory, `Screenshot` files included. A Tape without a video `Output` gets the formats listed in `outputs`.
-- **Expectations need bash.** Hunt finds each command through bash's `PS0` and `PROMPT_COMMAND`. Other shells still record and render, but `hunt tape run` refuses their expectations.
+- **Shells.** Expectations work in `bash`, `zsh`, `fish` and `nu` (`Set Shell zsh`), each with its own syntax and exit statuses. The other shells VHS knows (`osh`, `xonsh`, `pwsh`) record and render, but `hunt tape run` refuses expectations in them.
 
 `hunt create tape cli/download` writes a starter Tape under `tapes`, and `hunt tape list` prints each Tape's commands and expectations without running anything.
 
@@ -122,9 +122,11 @@ timeout_secs = 600       # longest a whole Tape may run
 
 ## How the recording works
 
-VHS starts its shell by name from `PATH`. For a Tape run, Hunt puts a directory at the front of `PATH` holding a link named `bash` that points at the `hunt` binary. Started under that name, `hunt` execs `asciinema rec` on the real bash. It passes along VHS's prompt and adds two shell variables:
+VHS starts its shell by name from `PATH`. For a Tape run, Hunt puts a directory at the front of `PATH` holding a link named `bash` that points at the `hunt` binary. Started under that name, `hunt` execs `asciinema rec` on the real bash. It passes along VHS's prompt and, for bash, adds two shell variables:
 
 - `PS0='\e]133;C\a'`: printed when a command starts running.
 - `PROMPT_COMMAND` prints `\e]133;D;<exit status>\a` when it finished.
+
+zsh gets the same marks from `preexec` and `precmd` hooks in a `.zshrc` of Hunt's own, fish from `fish_preexec` and `fish_postexec` handlers, and nushell prints them itself (`shell_integration.osc133`).
 
 These are the OSC 133 "semantic prompt" marks terminals use for shell integration. xterm.js in VHS, asciinema-player and agg ignore them, so videos and playback look the same. Hunt reads the commands, their output and their exit statuses from the marks in the recording. The session's `PATH` is the original one, so commands never see the link. asciinema gets an empty config directory, so the user's settings, such as an idle time limit, don't apply. Its session command, which spells out `PATH`, is left out of the saved `.cast` header.

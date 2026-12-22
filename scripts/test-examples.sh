@@ -20,6 +20,7 @@ if command -v agent-browser >/dev/null; then
   for runtime in node bun; do
     command -v "$runtime" >/dev/null || continue
     echo "== browser on $runtime"
+    rm -rf examples/browser/features/__snapshots__
     ./target/debug/hunt -C examples/browser --runtime "$runtime" run
   done
 else

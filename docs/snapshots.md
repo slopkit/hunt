@@ -54,8 +54,8 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
 
 - `mask` replaces the text of matching elements with a fixed placeholder on a grey box, so values that change every run (emails, dates, ids) change neither the pixels nor the layout.
 - The `.snap` file stores `image sha256:<hex>`. The image goes to the media store, `[snapshots] media` in `hunt.toml` (default `.hunt/media`, a local cache of the [hosted service](hosted.md)'s media).
-- The same hash matches. A different hash is compared pixel by pixel with the Baseline image (agent-browser `diff screenshot`) and matches when at most `[snapshots] tolerance_percent` of pixels differ (default `0`). A failure names the percentage and a diff image.
-- When the Baseline image is not in the media store (another machine without a `[server]`, see [hosted.md](hosted.md)), a differing screenshot is reported as **unverified** and does not fail.
+- The same hash matches. A different hash is compared pixel by pixel with the Baseline image (by the Browser Adapter) and matches when at most `[snapshots] tolerance_percent` of pixels differ (default `0`). A failure names the percentage and a diff image.
+- When the Baseline image is not in the media store (another machine without a `[server]`, see [hosted.md](hosted.md)), a differing screenshot is reported as **unverified** and **fails** the Step, since nobody can tell what changed. Set `[server]`, copy the image into the media store, or accept the new screenshot with `-u`. An unchanged screenshot needs no image: its hash matches.
 
 ## Updating
 

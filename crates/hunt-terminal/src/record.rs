@@ -74,10 +74,13 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
     for c in &mut tape.commands {
         c.at = rel(&c.at);
     }
-    if !tape.expectations.is_empty() && tape.shell != "bash" {
+    let marked = shim::MARKED.contains(&tape.shell.as_str());
+    if !tape.expectations.is_empty() && !marked {
         bail!(
-            "{}: expectations need `Set Shell bash` (Hunt marks commands through bash's PS0 and PROMPT_COMMAND)",
-            path.display()
+            "{}: Hunt cannot check expectations in {}; use `Set Shell` with one of: {}",
+            path.display(),
+            tape.shell,
+            shim::MARKED.join(", ")
         );
     }
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -117,7 +120,7 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
     // The shell VHS starts is Hunt's shim, which records it with asciinema.
     let shim_dir = dir.join(".shim");
     let _ = std::fs::remove_dir_all(&shim_dir);
-    std::fs::create_dir_all(shim_dir.join("asciinema-config"))?;
+    std::fs::create_dir_all(&shim_dir)?;
     let exe = std::env::current_exe().context("cannot find the hunt binary")?;
     std::os::unix::fs::symlink(&exe, shim_dir.join(&tape.shell))?;
     let path_var = std::env::var("PATH").unwrap_or_default();
@@ -131,7 +134,9 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
         path: path_var.clone(),
         asciinema,
         config_home: shim_dir.join("asciinema-config"),
+        zdotdir: shim_dir.join("zdotdir"),
     };
+    settings.prepare()?;
 
     let workdir = match &config.workdir {
         Some(w) => root.join(w),
@@ -183,7 +188,7 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
             let mut cast = Cast::parse(&text)?;
             cast.settle_size();
             let recorded = cast.commands();
-            if tape.shell == "bash" && recorded.len() != tape.commands.len() {
+            if marked && recorded.len() != tape.commands.len() {
                 error.get_or_insert(format!(
                     "the Tape submits {} commands but the recording has {}",
                     tape.commands.len(),
