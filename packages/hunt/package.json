@@ -1,6 +1,6 @@
 {
   "name": "@slopkit/hunt",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Step definition SDK and Step Host for SlopKit Hunt",
   "license": "EUPL-1.2",
   "type": "module",
