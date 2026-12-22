@@ -1,6 +1,6 @@
 [package]
 name = "hunt-view"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 description = "The look shared by Hunt's pages and images: the viewer stylesheet, the mark, result cells."
 
