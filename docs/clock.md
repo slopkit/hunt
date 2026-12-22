@@ -35,8 +35,15 @@ ClockDriver({
 
 With no driver configured, `ctx.clock` fails the Step with a message saying how to add one.
 
+## The browser
+
+The pages of the Scenario's own browser move with every Clock Shift, as the driver `browser`. It needs no setup, and it applies to pages that are already open and to those opened later. It does not count as a driver by itself: shifting only the browser would leave the product behind.
+
+What moves is the wall clock: `Date`, and `Intl.DateTimeFormat` when it formats "now". Like Jetlag, Hunt leaves timers, `performance.now()` and animations alone. With agent-browser this happens over the browser's DevTools connection and covers every tab, iframe and worker. With Playwright, a worker gets the clock just after it starts, so code that reads the time in a worker's first moments may still see real time.
+
+The browser itself stays on real time: it expires cookies and cached responses, and checks certificates, by the machine's clock. A cookie with an `Expires` date from a server shifted into the past may be dropped at once; `Max-Age` is not affected.
+
 ## Limits
 
 - A Clock Shift holds the whole Environment. The runner is sequential today, so this is safe; parallel workers (H3) must run clock-shifting Scenarios alone.
-- The browser's clock is not shifted (agent-browser has no clock control yet). Pages that compute dates in the browser still show real time.
 - Jetlag does not move monotonic clocks, and only the program `jetlag run` started is shifted, not its children.

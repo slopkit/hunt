@@ -53,6 +53,43 @@ echo "ok: rm out.txt starts at $a s on both sides"
 test -s "$ex/.hunt/cmp/side-by-side.mp4" && test -s "$ex/.hunt/cmp/index.html"
 expect 0 '0 difference(s)' "$hunt" tape compare "$ex/.hunt/runs/$slow/tapes/download" "$ex/.hunt/runs/$slow/tapes/download/download.cast" --out "$ex/.hunt/same"
 
+# The other shells Hunt marks commands in: same checks, their own syntax.
+shells=$(mktemp -d)
+trap 'rm -rf "$shells"' EXIT
+mkdir "$shells/tapes"
+printf '[terminal]\ntapes = "tapes"\noutputs = ["gif"]\n' >"$shells/hunt.toml"
+for shell in zsh fish nu; do
+  command -v "$shell" >/dev/null || { echo "skip: $shell not on PATH"; continue; }
+  cat >"$shells/tapes/$shell.tape" <<TAPE
+Set Shell $shell
+Hide
+Type "cd /"
+Enter
+Show
+Type "echo 'hello from $shell'"
+Enter
+ExpectExit 0
+Expect /^hello from $shell$/
+Type "sh -c 'echo oops; exit 3'"
+Enter
+ExpectExit 3
+Expect "oops"
+ExpectNot "hello"
+Enter
+Type "no-such-command-here"
+Enter
+ExpectExit $([ "$shell" = nu ] && echo 1 || echo 127)
+Type "pwd"
+Enter
+ExpectExit 0
+Expect /^\/$/
+TAPE
+  expect 0 '1 passed, 0 failed' "$hunt" -C "$shells" tape run "$shells/tapes/$shell.tape"
+  echo "ok: expectations in $shell"
+done
+printf 'Set Shell osh\nType "true"\nEnter\nExpectExit 0\n' >"$shells/osh.tape"
+expect 2 'use `Set Shell` with one of: bash, zsh, fish, nu' "$hunt" -C "$shells" tape run "$shells/osh.tape"
+
 # From a Step.
 expect 0 '1 passed' "$hunt" -C $ex run
 expect 1 'Expect "hello from mycli"' env MYCLI_GREETING=x "$hunt" -C $ex run

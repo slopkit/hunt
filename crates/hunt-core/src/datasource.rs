@@ -1,4 +1,5 @@
-//! Data Sources: read-only access to a product's Postgres from Steps.
+//! Data Sources: read-only access to a product's database from Steps:
+//! Postgres (here), and MySQL or MariaDB (`mysql.rs`).
 //!
 //! Database access works on any Environment, so it must not be able to change
 //! anything. It is enforced three ways (see the Snapshots ADR):
@@ -16,7 +17,12 @@
 //!    accepted, and it is run as `SELECT row_to_json(t) FROM (<sql>) t`, so
 //!    it cannot be anything but a query.
 //!
+//! MySQL has no equivalent of the last wrapper that keeps a query's order, so
+//! there the server is asked first whether the statement is a query.
+//!
 //! Each layer refuses writes by itself; the tests check them one by one.
+
+mod mysql;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -31,14 +37,16 @@ use tokio_postgres::{Client, Config as PgConfig};
 
 use crate::protocol::RpcError;
 
+pub use mysql::MysqlSource;
+
 /// `[data_sources.<name>]` in `hunt.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataSourceConfig {
-    /// Only `postgres` for now.
-    #[serde(default = "default_kind")]
-    pub kind: String,
-    /// Connection URL: `postgres://user:password@host/db?sslmode=require`.
+    /// Which database this is. Default: what the URL's scheme says.
+    pub kind: Option<Kind>,
+    /// Connection URL: `postgres://user:password@host/db?sslmode=require` or
+    /// `mysql://user:password@host/db`.
     /// Prefer `url_env`, so the password stays out of the repository.
     pub url: Option<String>,
     /// Name of the environment variable that holds the URL.
@@ -53,9 +61,14 @@ pub struct DataSourceConfig {
     pub max_rows: usize,
 }
 
-fn default_kind() -> String {
-    "postgres".into()
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Postgres,
+    #[serde(alias = "mariadb")]
+    Mysql,
 }
+
 fn default_timeout() -> u64 {
     10
 }
@@ -64,12 +77,21 @@ fn default_max_rows() -> usize {
 }
 
 impl DataSourceConfig {
+    fn kind(&self, url: &str) -> Kind {
+        let mysql = ["mysql://", "mariadb://"]
+            .iter()
+            .any(|s| url.starts_with(s));
+        self.kind
+            .unwrap_or(if mysql { Kind::Mysql } else { Kind::Postgres })
+    }
+
     pub fn resolve_url(&self, name: &str) -> Result<String> {
         match (&self.url, &self.url_env) {
             (Some(_), Some(_)) => bail!("data source {name}: set `url` or `url_env`, not both"),
             (Some(url), None) => Ok(url.clone()),
-            (None, Some(var)) => std::env::var(var)
-                .with_context(|| format!("data source {name}: environment variable {var} is not set")),
+            (None, Some(var)) => std::env::var(var).with_context(|| {
+                format!("data source {name}: environment variable {var} is not set")
+            }),
             (None, None) => bail!("data source {name}: set `url` or `url_env`"),
         }
     }
@@ -177,9 +199,6 @@ impl PostgresSource {
 
     /// For tests of a single layer. Not reachable from `hunt.toml`.
     pub fn with_layers(name: &str, config: DataSourceConfig, layers: Layers) -> Result<Self> {
-        if config.kind != "postgres" {
-            bail!("data source {name}: kind {:?} is not supported (only \"postgres\")", config.kind);
-        }
         let url = config.resolve_url(name)?;
         url.parse::<PgConfig>()
             .with_context(|| format!("data source {name}: invalid connection URL"))?;
@@ -217,19 +236,7 @@ impl PostgresSource {
                 extra.push(cert.with_context(|| format!("bad certificate in {}", file.display()))?);
             }
         }
-        crate::tls::ensure_crypto_provider();
-        let provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .context("no TLS crypto provider")?;
-        let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone())
-            .context("cannot load the system's TLS trust store")?;
-        let tls = tokio_postgres_rustls::MakeRustlsConnect::new(
-            rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier))
-                .with_no_client_auth(),
-        );
+        let tls = tokio_postgres_rustls::MakeRustlsConnect::new(crate::tls::client_config(extra)?);
         let (client, connection) = pg
             .connect(tls)
             .await
@@ -241,17 +248,12 @@ impl PostgresSource {
         if self.layers.role_check {
             let rows = client.query(WRITE_PRIVILEGES, &[]).await?;
             if !rows.is_empty() {
-                let mut what: Vec<String> = rows.iter().map(|r| r.get::<_, String>(0)).collect();
-                let more = what.len().saturating_sub(8);
-                what.truncate(8);
-                let user: String = client.query_one("select current_user::text", &[]).await?.get(0);
-                bail!(
-                    "data source {}: refusing to use role {user:?}, which can write: {}{}. \
-                     Connect with a role that only has SELECT.",
-                    self.name,
-                    what.join("; "),
-                    if more > 0 { format!("; and {more} more") } else { String::new() }
-                );
+                let what = rows.iter().map(|r| r.get::<_, String>(0)).collect();
+                let user: String = client
+                    .query_one("select current_user::text", &[])
+                    .await?
+                    .get(0);
+                bail!(refusal(&self.name, &user, what));
             }
         }
         Ok(client)
@@ -274,7 +276,10 @@ impl PostgresSource {
             sql.trim().trim_end_matches(';').to_string()
         };
         let wrapped = if self.layers.queries_only {
-            format!("select row_to_json(t)::text from (\n{sql}\n) t limit {}", self.config.max_rows + 1)
+            format!(
+                "select row_to_json(t)::text from (\n{sql}\n) t limit {}",
+                self.config.max_rows + 1
+            )
         } else {
             sql
         };
@@ -301,7 +306,8 @@ impl PostgresSource {
                 );
             }
             let texts: Vec<TextParam> = params.iter().map(text_param).collect();
-            let refs: Vec<&(dyn ToSql + Sync)> = texts.iter().map(|t| t as &(dyn ToSql + Sync)).collect();
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                texts.iter().map(|t| t as &(dyn ToSql + Sync)).collect();
             if !self.layers.queries_only {
                 // Only reachable from tests that turn the layer off.
                 let n = client.execute(&statement, &refs).await?;
@@ -309,10 +315,7 @@ impl PostgresSource {
             }
             let rows = client.query(&statement, &refs).await?;
             if rows.len() > self.config.max_rows {
-                bail!(
-                    "the query returns more than {} rows (max_rows); narrow it with WHERE or LIMIT",
-                    self.config.max_rows
-                );
+                bail!(too_many_rows(self.config.max_rows));
             }
             rows.iter()
                 .map(|r| {
@@ -328,11 +331,36 @@ impl PostgresSource {
                 *guard = None;
             }
         }
-        result.map_err(|e| match e.downcast_ref::<tokio_postgres::Error>().and_then(|e| e.as_db_error()) {
-            Some(db) => anyhow!("{}: {}", db.severity(), db.message()),
-            None => e,
+        result.map_err(|e| {
+            match e
+                .downcast_ref::<tokio_postgres::Error>()
+                .and_then(|e| e.as_db_error())
+            {
+                Some(db) => anyhow!("{}: {}", db.severity(), db.message()),
+                None => e,
+            }
         })
     }
+}
+
+/// Why a connection that can write is not used.
+fn refusal(source: &str, role: &str, mut what: Vec<String>) -> String {
+    let more = what.len().saturating_sub(8);
+    what.truncate(8);
+    format!(
+        "data source {source}: refusing to use role {role:?}, which can write: {}{}. \
+         Connect with a role that only has SELECT.",
+        what.join("; "),
+        if more > 0 {
+            format!("; and {more} more")
+        } else {
+            String::new()
+        }
+    )
+}
+
+fn too_many_rows(max: usize) -> String {
+    format!("the query returns more than {max} rows (max_rows); narrow it with WHERE or LIMIT")
 }
 
 /// The only statements a Data Source runs: one query, no more.
@@ -358,16 +386,59 @@ fn queries_only(sql: &str) -> Result<String> {
     if !(word.starts_with('(') || ["select", "with", "values", "table"].contains(&word.as_str())) {
         bail!(
             "a Data Source takes queries only (SELECT, WITH, VALUES or TABLE), not: {}",
-            trimmed.lines().next().unwrap_or("").chars().take(60).collect::<String>()
+            trimmed
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect::<String>()
         );
     }
     Ok(trimmed.to_string())
 }
 
+/// One configured database.
+pub enum DataSource {
+    Postgres(PostgresSource),
+    Mysql(MysqlSource),
+}
+
+impl DataSource {
+    pub fn new(name: &str, config: DataSourceConfig) -> Result<Self> {
+        Self::with_layers(name, config, Layers::ALL)
+    }
+
+    /// For tests of a single layer. Not reachable from `hunt.toml`.
+    pub fn with_layers(name: &str, config: DataSourceConfig, layers: Layers) -> Result<Self> {
+        let url = config.resolve_url(name)?;
+        Ok(match config.kind(&url) {
+            Kind::Postgres => Self::Postgres(PostgresSource::with_layers(name, config, layers)?),
+            Kind::Mysql => Self::Mysql(MysqlSource::new(name, config, &url, layers)?),
+        })
+    }
+
+    /// Checks the connection and the role, for `hunt db`.
+    pub async fn check(&self) -> Result<()> {
+        match self {
+            Self::Postgres(s) => s.check().await,
+            Self::Mysql(s) => s.check().await,
+        }
+    }
+
+    /// Runs one query and returns its rows as JSON objects.
+    pub async fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
+        match self {
+            Self::Postgres(s) => s.query(sql, params).await,
+            Self::Mysql(s) => s.query(sql, params).await,
+        }
+    }
+}
+
 /// The Data Sources of a project, by name.
 #[derive(Default)]
 pub struct DataSources {
-    sources: BTreeMap<String, Arc<PostgresSource>>,
+    sources: BTreeMap<String, Arc<DataSource>>,
 }
 
 impl DataSources {
@@ -376,7 +447,7 @@ impl DataSources {
         for (name, config) in configs {
             // The URL may come from the environment of a run that does not
             // need it, so a missing variable is only an error when used.
-            match PostgresSource::new(name, config.clone()) {
+            match DataSource::new(name, config.clone()) {
                 Ok(s) => {
                     sources.insert(name.clone(), Arc::new(s));
                 }
@@ -394,17 +465,19 @@ impl DataSources {
     }
 
     /// The named source, or the only one when `name` is `None`.
-    pub fn get(&self, name: Option<&str>) -> Result<&Arc<PostgresSource>, RpcError> {
+    pub fn get(&self, name: Option<&str>) -> Result<&Arc<DataSource>, RpcError> {
         let fail = |message: String| RpcError {
             code: RpcError::INVALID_PARAMS,
             message,
             data: None,
         };
         match name {
-            Some(n) => self
-                .sources
-                .get(n)
-                .ok_or_else(|| fail(format!("no data source {n:?}; configured: {:?}", self.names()))),
+            Some(n) => self.sources.get(n).ok_or_else(|| {
+                fail(format!(
+                    "no data source {n:?}; configured: {:?}",
+                    self.names()
+                ))
+            }),
             None if self.sources.len() == 1 => Ok(self.sources.values().next().expect("one")),
             None if self.sources.is_empty() => Err(fail(
                 "no data source: add [data_sources.<name>] to hunt.toml".into(),
@@ -419,12 +492,19 @@ impl DataSources {
     pub async fn handle(&self, params: Value) -> Result<Value, RpcError> {
         let name = params.get("source").and_then(Value::as_str);
         let source = self.get(name)?;
-        let sql = params.get("sql").and_then(Value::as_str).ok_or_else(|| RpcError {
-            code: RpcError::INVALID_PARAMS,
-            message: "db.query needs `sql`".into(),
-            data: None,
-        })?;
-        let args = params.get("params").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sql = params
+            .get("sql")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError {
+                code: RpcError::INVALID_PARAMS,
+                message: "db.query needs `sql`".into(),
+                data: None,
+            })?;
+        let args = params
+            .get("params")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let rows = source.query(sql, &args).await.map_err(|e| RpcError {
             code: RpcError::INTERNAL,
             message: format!("{e:#}"),
@@ -440,10 +520,32 @@ mod tests {
 
     #[test]
     fn accepts_only_queries() {
-        for ok in ["select 1", "  SELECT 1;", "with a as (select 1) select * from a", "values (1)", "table users", "(select 1) union (select 2)", "-- hi\nselect 1", "/* x */ select 1"] {
+        for ok in [
+            "select 1",
+            "  SELECT 1;",
+            "with a as (select 1) select * from a",
+            "values (1)",
+            "table users",
+            "(select 1) union (select 2)",
+            "-- hi\nselect 1",
+            "/* x */ select 1",
+        ] {
             assert!(queries_only(ok).is_ok(), "{ok}");
         }
-        for bad in ["insert into t values (1)", "update t set a = 1", "delete from t", "drop table t", "truncate t", "create table t()", "commit", "set transaction read write", "begin", "call p()", "explain select 1", "copy t from stdin"] {
+        for bad in [
+            "insert into t values (1)",
+            "update t set a = 1",
+            "delete from t",
+            "drop table t",
+            "truncate t",
+            "create table t()",
+            "commit",
+            "set transaction read write",
+            "begin",
+            "call p()",
+            "explain select 1",
+            "copy t from stdin",
+        ] {
             assert!(queries_only(bad).is_err(), "{bad}");
         }
     }
@@ -460,7 +562,8 @@ mod tests {
     fn needs_a_url() {
         let c: DataSourceConfig = toml::from_str("kind = \"postgres\"").unwrap();
         assert!(c.resolve_url("x").is_err());
-        let c: DataSourceConfig = toml::from_str("url = \"postgres://u@h/d\"\nurl_env = \"X\"").unwrap();
+        let c: DataSourceConfig =
+            toml::from_str("url = \"postgres://u@h/d\"\nurl_env = \"X\"").unwrap();
         assert!(c.resolve_url("x").is_err());
     }
 }

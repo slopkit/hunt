@@ -8,6 +8,8 @@ pub mod explore;
 pub mod host;
 pub mod mapping;
 pub mod messages;
+pub mod page_clock;
+pub mod playwright;
 pub mod protocol;
 pub mod report;
 pub mod runner;

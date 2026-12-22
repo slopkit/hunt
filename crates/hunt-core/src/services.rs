@@ -1,12 +1,13 @@
 //! The core services a Step Host can call during a run.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::browser::{AgentBrowser, slug_str};
+use crate::browser::{Browser, slug_str};
 use crate::datasource::DataSources;
 use crate::host::CoreServices;
 use crate::protocol::RpcError;
@@ -16,7 +17,7 @@ use crate::suite::ScenarioRun;
 use crate::trace::StepTrace;
 
 pub struct HuntServices {
-    pub browser: AgentBrowser,
+    pub browser: Browser,
     pub snapshots: Snapshots,
     pub data: DataSources,
     /// Tapes a Step can play (`ctx.terminal.tape`): settings, hunt.toml's
@@ -79,8 +80,20 @@ fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
     })
 }
 
+/// Why a changed screenshot whose Baseline image is missing fails its Step.
+fn missing_baseline(screen: &str, hash: &str, media: &Path, shot: &Path) -> String {
+    format!(
+        "Screen \"{screen}\" changed, and its Baseline image {} is not in {}, so Hunt cannot compare them. \
+         Set [server] in hunt.toml to fetch Baseline images, copy the image there, \
+         or accept this screenshot with hunt run -u: {}",
+        &hash[..hash.len().min(12)],
+        media.display(),
+        shot.display()
+    )
+}
+
 impl HuntServices {
-    pub fn new(browser: AgentBrowser, snapshots: Snapshots, data: DataSources) -> Self {
+    pub fn new(browser: Browser, snapshots: Snapshots, data: DataSources) -> Self {
         Self {
             browser,
             snapshots,
@@ -265,6 +278,15 @@ impl HuntServices {
         record.screenshot = Some(path.clone());
         record.outcome = Some(outcome);
         self.snapshots.record_screen(record);
+        if outcome == Outcome::Unverified {
+            // Failing here, not in the SDK, so every SDK version fails the Step.
+            return Err(failure(missing_baseline(
+                &label,
+                baseline_hash.as_deref().unwrap_or_default(),
+                &self.snapshots.media,
+                &path,
+            )));
+        }
         Ok(json!({
             "screen": label,
             "key": slot.key,

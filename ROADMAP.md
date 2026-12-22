@@ -8,7 +8,7 @@ These features are deliberately left out of v1. The words used here are defined 
 In v1, Hunt only takes screenshots automatically. Data Snapshots are written by hand: a Step has to ask for one explicitly. With discovery, Hunt would read each Screen's visible data and accessibility tree on its own and propose them as data Snapshots. A human would then accept a proposal into the Baseline or reject it.
 
 ### More Browser Adapters
-v1 ships one Browser Adapter, agent-browser, and uses whatever it supports. Candidates for later: Playwright (video, tracing, browser clock, WebKit), WebDriver BiDi (Firefox, Selenium Grid and cloud grids) and raw CDP. When Adapters with different capabilities exist, each one will declare what it supports, and Scenarios will be matched to them.
+Hunt has two Browser Adapters, agent-browser and Playwright. Candidates for later: WebDriver BiDi (Selenium Grid and cloud grids) and raw CDP. When Adapters differ in what they can do, each one will declare what it supports, and Scenarios will be matched to them.
 
 ### More Clock Drivers
 v1 ships two Clock Drivers: ptrace vDSO patching, and a time-setting Step that the product implements. Candidates for later:

@@ -19,6 +19,9 @@
     asciinema
     asciinema-agg
     ffmpeg
+    zsh
+    fish
+    nushell
   ];
 
   # Development builds and the test scripts never send usage telemetry.

@@ -47,7 +47,8 @@ pub enum Outcome {
     /// record it.
     Unrecorded,
     /// A screenshot differs from the Baseline, whose image is not in the
-    /// media store, so it cannot be compared. Not a failure.
+    /// media store, so it cannot be compared. Fails the Step: a run must not
+    /// pass on a change nobody looked at.
     Unverified,
 }
 

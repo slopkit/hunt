@@ -1,6 +1,6 @@
 {
   violations = [
-    { policy = "cargo-deny/unattributed"; subject = "Cargo.toml"; digest = "7a66012e15d88915be8235a7b3295bf67ad0622fdf664841b1804fbda5bd8118"; }
+    { policy = "cargo-deny/unattributed"; subject = "Cargo.toml"; digest = "5f212ed33d141136840fb5e4ac3be4b84f65ec0d5885cf73e81be5c2e6b883ec"; }
     { policy = "cargo-deny/vulnerability"; subject = "Cargo.toml"; digest = "7f3d20daed92a9f052113f5230cc090427a27c05a306a18c90e4adf03cbb63a9"; }
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/datasource.rs"; digest = "ed07569e4ee5d6dbc37eca8b1a52a8dfa94ca4bd86e2356152c96444f6950d9d"; }
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/host.rs"; digest = "95980a3193773a4f2d78588cbaba1be4a1db9e44e62ae1f98feebc6ec234b8ce"; }
@@ -14,7 +14,6 @@
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/select_cmd.rs"; digest = "ef2de571b322d7721600235ecaba3a398140928dc8f27024b05cf5d86fa9880f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/tests/scaffold.rs"; digest = "05d4c99074ead39ce98b37f4daee144cbaf9e7126bdfa3526020973261b018d5"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/config.rs"; digest = "e90777d8c5d50e82876e0eec4682584a15000b7645843cc1d0542b18785c859e"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/datasource.rs"; digest = "d9649cd5203c0036ce95dfda1e5c5470cc66ca24ce6714890defde682c72bba6"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/explore.rs"; digest = "e6844d1475b8b5750626f5cc8941154a096b7090499af482d9ec3536d1f7216a"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/host.rs"; digest = "f75c6456e4f3df63997bf5e2e2715fb763b0b63f864180fc7023f6f11f7bcdd6"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/mapping.rs"; digest = "6e46c0e5f18016f109cb43f968a5f7ad691030c705cf8c32e3c76f740eae41ff"; }

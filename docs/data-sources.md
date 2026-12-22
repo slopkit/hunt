@@ -1,6 +1,6 @@
 # Data Sources
 
-A Data Source is a read-only connection to a product's database. Steps read from it to check what a flow left behind (a row, a count, a status) or to take data Snapshots.
+A Data Source is a read-only connection to a product's database: Postgres, MySQL or MariaDB. Steps read from it to check what a flow left behind (a row, a count, a status) or to take data Snapshots.
 
 ```toml
 # hunt.toml
@@ -22,7 +22,22 @@ Then("the Account is on the paid plan", async (ctx) => {
 
 `ctx.db.query(sql, params?)` returns the rows as objects (Postgres encodes them as JSON: numbers, strings, booleans, `null`, nested JSON; timestamps are ISO strings). Parameters fill `$1`, `$2`... and are sent as text, so the server converts them to whatever type the query expects; write `$1::text::numeric` style casts only when the type cannot be inferred. `hunt db [name]` connects and checks the role without running Scenarios.
 
-The core runs the query, not the Step Host, so none of this depends on what a Step does. Postgres only for now. TLS is verified against the operating system's trust store plus `tls_ca_file`; use `sslmode=disable` in the URL for a local database without TLS.
+The core runs the query, not the Step Host, so none of this depends on what a Step does. TLS is verified against the operating system's trust store plus `tls_ca_file`; use `sslmode=disable` in the URL for a local database without TLS.
+
+## MySQL and MariaDB
+
+```toml
+[data_sources.shop]
+url_env = "SHOP_DATABASE_URL"       # mysql://hunt_ro:password@db.internal/shop (or mariadb://)
+```
+
+The URL's scheme picks the database; `kind = "mysql"` or `"postgres"` says it outright. Tested against MySQL 8.4 and MariaDB 11.4 (`scripts/test-datasource-mysql.sh`). What differs from Postgres:
+
+- Parameters are `?`, not `$1`. Numbers are sent as numbers, everything else as text.
+- TLS is required and verified unless the URL says `sslmode=disable`. There is no fallback to plain text.
+- The server decides whether a statement is a query: Hunt has it prepare `select exists (<sql>)`, which it never runs, so `WITH ... DELETE` and `SELECT ... INTO` are refused.
+- The account may hold `SELECT`, `SHOW VIEW` and other privileges that only read. Hunt refuses any other, including `EXECUTE` (a routine may write), and looks inside every role the account has. `examples/datasource/setup-mysql.sql` creates one.
+- `BOOLEAN` is a number (`0`, `1`). `DATETIME` is an ISO string without a zone, `TIMESTAMP` one in UTC. Binary columns are `\x` and hex. MariaDB keeps JSON as text, so it comes back as a string.
 
 ## Read-only, three ways
 
@@ -35,4 +50,4 @@ Database access works on any Environment, so it must not be able to change anyth
 ## Limits
 
 - One connection per Data Source, shared by all workers; queries take turns.
-- A Data Source in a Scenario's Environment is not shifted by a Clock Shift: Postgres' `now()` stays real.
+- A Data Source in a Scenario's Environment is not shifted by a Clock Shift: its `now()` stays real.

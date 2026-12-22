@@ -209,6 +209,6 @@ job hunt-mr $(mr 9) -- workers=2
 [ "$code" = 1 ] || { echo "$out"; fail "a changed Snapshot fails the MR job"; }
 grep -q "full: steps/.*changed" <<<"$out" || { echo "$out"; fail "a Step definition change runs the full suite"; }
 note="$(curl -s "$gl/state" | jq -r '.[0].body')"
-curl -sSf "$(sed -n 's/^!\[Run Overview\](\(.*\))$/\1/p' <<<"$note")" | grep -q FAILED || fail "the note's Run Overview says FAILED"
-ok "a failing run fails the job but still uploads and posts a FAILED Run Overview (Step definition change: full suite)"
+curl -sSf "$(sed -n 's/^!\[Run Overview\](\(.*\))$/\1/p' <<<"$note")" | grep -q ">Failed<" || fail "the note's Run Overview says Failed"
+ok "a failing run fails the job but still uploads and posts a failed Run Overview (Step definition change: full suite)"
 echo "ci: all checks passed"

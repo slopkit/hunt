@@ -30,6 +30,26 @@ pub const SHELLS: &[&str] = &[
     "powershell",
 ];
 
+/// Shells Hunt can mark commands in, so Tapes can have expectations.
+pub const MARKED: &[&str] = &["bash", "zsh", "fish", "nu"];
+
+/// The `.zshrc` of a recorded zsh: OSC 133 marks around every command.
+/// `$?` in the first `precmd` is the command's exit status.
+const ZSHRC: &str = r#"unset ZDOTDIR
+__hunt_running() { printf '\e]133;C\a' }
+__hunt_finished() { printf '\e]133;D;%s\a' "$?" }
+preexec_functions+=(__hunt_running)
+precmd_functions=(__hunt_finished $precmd_functions)
+"#;
+
+/// The same marks for fish. fish 4 also prints its own, which carry the
+/// command line after the `C`; Hunt reads these.
+const FISH: &str = r"function __hunt_running --on-event fish_preexec; printf '\e]133;C\a'; end
+function __hunt_finished --on-event fish_postexec; printf '\e]133;D;%s\a' $status; end";
+
+/// nushell prints the marks itself when told to.
+const NU: &str = "$env.config.shell_integration.osc133 = true; ";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Shim {
     /// Where asciinema writes the recording.
@@ -42,6 +62,8 @@ pub struct Shim {
     pub asciinema: Vec<String>,
     /// An empty directory, so the user's asciinema config does not apply.
     pub config_home: PathBuf,
+    /// A directory for the recorded zsh's `.zshrc`.
+    pub zdotdir: PathBuf,
 }
 
 /// When this process is the shim, execs asciinema and never returns
@@ -66,12 +88,38 @@ pub fn run_if_shim() -> Option<String> {
 }
 
 impl Shim {
+    /// Writes the files the recorded shell reads at start.
+    pub fn prepare(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.config_home)?;
+        std::fs::create_dir_all(&self.zdotdir)?;
+        std::fs::write(self.zdotdir.join(".zshrc"), ZSHRC)
+    }
+
+    /// The arguments VHS chose for the shell, plus what turns on the marks.
+    fn args(&self, name: &str, args: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for a in args {
+            match (name, a.as_str()) {
+                // Hunt's own `.zshrc` must load; the system's must not.
+                ("zsh", "--no-rcs") => out.push("--no-global-rcs".into()),
+                ("nu", _) if out.last().is_some_and(|p| p == "--execute") => {
+                    out.push(format!("{NU}{a}"));
+                }
+                _ => out.push(a.clone()),
+            }
+        }
+        if name == "fish" {
+            out.extend(["-C".into(), FISH.into()]);
+        }
+        out
+    }
+
     fn command(&self, name: &str, args: &[String]) -> Command {
         // asciinema runs the session through `sh -c`, and a non-interactive
         // shell drops PS1 from its environment: pass the prompt VHS chose
         // (and the command marks) as assignments in front of the shell.
         let mut vars: Vec<(String, String)> = Vec::new();
-        if let Ok(ps1) = std::env::var("PS1") {
+        if let ("bash" | "osh", Ok(ps1)) = (name, std::env::var("PS1")) {
             vars.push(("PS1".into(), ps1));
         }
         if name == "bash" {
@@ -81,6 +129,12 @@ impl Shim {
                 "printf '\\033]133;D;%s\\007' \"$?\"".into(),
             ));
         }
+        if name == "zsh" {
+            vars.push((
+                "ZDOTDIR".into(),
+                self.zdotdir.to_string_lossy().into_owned(),
+            ));
+        }
         vars.push(("PATH".into(), self.path.clone()));
         let mut line = String::new();
         for (k, v) in &vars {
@@ -88,9 +142,9 @@ impl Shim {
         }
         line.push_str("exec ");
         line.push_str(&quote(&self.shell.to_string_lossy()));
-        for a in args {
+        for a in self.args(name, args) {
             line.push(' ');
-            line.push_str(&quote(a));
+            line.push_str(&quote(&a));
         }
         let mut cmd = Command::new(&self.asciinema[0]);
         cmd.args(&self.asciinema[1..])
