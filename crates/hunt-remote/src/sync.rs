@@ -8,12 +8,16 @@ use hunt_core::config::Config;
 use hunt_core::snapshots::{IMAGE_PREFIX, sha256_hex};
 
 use crate::client::Client;
-use crate::wire::{ScreenUpload, Upload, VideoUpload, is_hash};
+use crate::wire::{ScreenUpload, TapeUpload, Upload, VideoUpload, is_hash};
 
 /// Every image hash the committed `.snap` files refer to: the Baseline's media.
 pub fn baseline_hashes(config: &Config) -> Result<BTreeSet<String>> {
     let features = config.features_path();
-    let dir = if features.is_dir() { features } else { features.parent().unwrap_or(Path::new(".")).to_path_buf() };
+    let dir = if features.is_dir() {
+        features
+    } else {
+        features.parent().unwrap_or(Path::new(".")).to_path_buf()
+    };
     let pattern = dir.join("**/*.snap");
     let pattern = pattern.to_str().context("path is not UTF-8")?;
     let mut hashes = BTreeSet::new();
@@ -22,8 +26,12 @@ pub fn baseline_hashes(config: &Config) -> Result<BTreeSet<String>> {
         if path.components().any(|c| c.as_os_str() == "node_modules") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(entries) = hunt_core::snapshots::parse(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(entries) = hunt_core::snapshots::parse(&text) else {
+            continue;
+        };
         for value in entries.values() {
             if let Some(h) = value.trim().strip_prefix(IMAGE_PREFIX) {
                 if is_hash(h) {
@@ -103,21 +111,32 @@ const VIDEOS_FILE: &str = "videos.json";
 /// Sends Scenario Videos to the service and notes them in the run's artifacts, so
 /// `hunt upload` can name them. The files stay where they are: deleting them
 /// is up to the caller. Returns how many were sent.
-pub fn push_videos(client: &Client, artifacts: &Path, videos: &[(String, PathBuf)]) -> Result<usize> {
+pub fn push_videos(
+    client: &Client,
+    artifacts: &Path,
+    videos: &[(String, PathBuf)],
+) -> Result<usize> {
     let mut sent = Vec::new();
     let mut result = Ok(());
     for (scenario_id, path) in videos {
-        let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let bytes =
+            std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         let hash = sha256_hex(&bytes);
         if let Err(e) = client.put_video(&hash, bytes) {
             result = Err(e);
             break;
         }
-        sent.push(VideoUpload { scenario_id: scenario_id.clone(), hash });
+        sent.push(VideoUpload {
+            scenario_id: scenario_id.clone(),
+            hash,
+        });
     }
     if !sent.is_empty() {
         std::fs::create_dir_all(artifacts)?;
-        std::fs::write(artifacts.join(VIDEOS_FILE), serde_json::to_vec_pretty(&sent)?)?;
+        std::fs::write(
+            artifacts.join(VIDEOS_FILE),
+            serde_json::to_vec_pretty(&sent)?,
+        )?;
     }
     result.map(|()| sent.len())
 }
@@ -130,7 +149,10 @@ pub fn latest_run(config: &Config) -> Result<String> {
     for entry in std::fs::read_dir(&dir).with_context(|| format!("no runs in {}", dir.display()))? {
         let entry = entry?;
         let path = entry.path();
-        if !path.join("screens.json").is_file() && !path.join("messages.ndjson").is_file() {
+        if !path.join("screens.json").is_file()
+            && !path.join("messages.ndjson").is_file()
+            && !has_tapes(&path)
+        {
             continue;
         }
         let modified = entry.metadata()?.modified()?;
@@ -138,8 +160,76 @@ pub fn latest_run(config: &Config) -> Result<String> {
             best = Some((modified, entry.file_name().to_string_lossy().into_owned()));
         }
     }
-    best.map(|(_, id)| id)
-        .with_context(|| format!("no run with screens.json or messages.ndjson in {}", dir.display()))
+    best.map(|(_, id)| id).with_context(|| {
+        format!(
+            "no run with screens.json, messages.ndjson or Tapes in {}",
+            dir.display()
+        )
+    })
+}
+
+/// The `result.json` of every Tape run under a run directory: `tapes/<tape>/`
+/// from `hunt tape run`, `<scenario>/tapes/<step>-<tape>/` from Steps.
+fn tape_results(dir: &Path) -> Vec<PathBuf> {
+    let Some(base) = dir.to_str() else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = ["tapes/*/result.json", "*/tapes/*/result.json"]
+        .iter()
+        .filter_map(|p| glob::glob(&format!("{}/{p}", glob::Pattern::escape(base))).ok())
+        .flatten()
+        .flatten()
+        .collect();
+    found.sort();
+    found
+}
+
+fn has_tapes(dir: &Path) -> bool {
+    !tape_results(dir).is_empty()
+}
+
+/// Reads the Tape runs under `dir` into uploads, adding each Recording to
+/// `media`.
+fn tape_uploads(dir: &Path, media: &mut Vec<(String, PathBuf)>) -> Result<Vec<TapeUpload>> {
+    let mut tapes = Vec::new();
+    for result in tape_results(dir) {
+        let run: hunt_terminal::TapeRun = serde_json::from_slice(&std::fs::read(&result)?)
+            .with_context(|| format!("invalid {}", result.display()))?;
+        let tape_dir = result.parent().unwrap_or(dir);
+        let key = tape_dir
+            .strip_prefix(dir)
+            .unwrap_or(tape_dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        // The recorded path may be from another machine (a CI artifact);
+        // the file sits next to result.json either way.
+        let cast_file = run
+            .cast
+            .as_ref()
+            .and_then(|c| c.file_name())
+            .map(|n| tape_dir.join(n))
+            .filter(|p| p.is_file());
+        let cast = match cast_file {
+            Some(path) => {
+                let h = sha256_hex(&std::fs::read(&path)?);
+                media.push((h.clone(), path));
+                Some(h)
+            }
+            None => None,
+        };
+        tapes.push(TapeUpload {
+            key,
+            name: run.name,
+            tape: run.tape.to_string_lossy().into_owned(),
+            passed: run.passed,
+            error: run.error,
+            duration_ms: run.duration_ms,
+            commands: run.commands,
+            expectations: run.expectations,
+            cast,
+        });
+    }
+    Ok(tapes)
 }
 
 pub struct RunFiles {
@@ -160,7 +250,10 @@ pub struct RunMeta {
 pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunFiles> {
     let dir = config.root.join(&config.artifacts).join(run_id);
     if !dir.is_dir() {
-        bail!("no run {run_id} in {}", dir.parent().unwrap_or(&dir).display());
+        bail!(
+            "no run {run_id} in {}",
+            dir.parent().unwrap_or(&dir).display()
+        );
     }
     let mut screens = Vec::new();
     let mut media = Vec::new();
@@ -171,13 +264,17 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
         for r in raw {
             let text = |k: &str| r.get(k).and_then(|v| v.as_str()).map(String::from);
             let mut hash = None;
-            if let Some(path) = text("screenshot").map(PathBuf::from).filter(|p| p.is_file()) {
+            if let Some(path) = text("screenshot")
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+            {
                 let h = sha256_hex(&std::fs::read(&path)?);
                 media.push((h.clone(), path));
                 hash = Some(h);
             }
             screens.push(ScreenUpload {
-                scenario_id: text("scenario_id").context("screens.json entry without scenario_id")?,
+                scenario_id: text("scenario_id")
+                    .context("screens.json entry without scenario_id")?,
                 step: r.get("step").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                 screen: text("screen").context("screens.json entry without screen")?,
                 state: text("state"),
@@ -190,25 +287,37 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
     let messages = std::fs::read_to_string(&messages_path).ok();
     let map_path = meta.map.unwrap_or_else(|| dir.join("map.json"));
     let map = match std::fs::read(&map_path) {
-        Ok(bytes) => Some(serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", map_path.display()))?),
+        Ok(bytes) => Some(
+            serde_json::from_slice(&bytes)
+                .with_context(|| format!("invalid {}", map_path.display()))?,
+        ),
         Err(_) => None,
     };
     let videos_path = dir.join(VIDEOS_FILE);
     let videos: Vec<VideoUpload> = match std::fs::read(&videos_path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", videos_path.display()))?,
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("invalid {}", videos_path.display()))?,
         Err(_) => Vec::new(),
     };
+    let tapes = tape_uploads(&dir, &mut media)?;
     let (git_branch, git_commit) = git_info(&config.root);
     Ok(RunFiles {
         upload: Upload {
             run_id: run_id.to_string(),
-            branch: meta.branch.or(git_branch).unwrap_or_else(|| "unknown".into()),
-            commit: meta.commit.or(git_commit).unwrap_or_else(|| "unknown".into()),
+            branch: meta
+                .branch
+                .or(git_branch)
+                .unwrap_or_else(|| "unknown".into()),
+            commit: meta
+                .commit
+                .or(git_commit)
+                .unwrap_or_else(|| "unknown".into()),
             environment: meta.environment,
             messages,
             screens,
             videos,
             map,
+            tapes,
         },
         media,
     })
@@ -216,7 +325,11 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
 
 /// Branch and commit from CI variables, else from git.
 fn git_info(root: &Path) -> (Option<String>, Option<String>) {
-    let env = |names: &[&str]| names.iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()));
+    let env = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()))
+    };
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("-C")
@@ -229,13 +342,18 @@ fn git_info(root: &Path) -> (Option<String>, Option<String>) {
             .filter(|s| !s.is_empty() && s != "HEAD")
     };
     (
-        env(&["CI_COMMIT_REF_NAME", "GITHUB_REF_NAME"]).or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"])),
+        env(&["CI_COMMIT_REF_NAME", "GITHUB_REF_NAME"])
+            .or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"])),
         env(&["CI_COMMIT_SHA", "GITHUB_SHA"]).or_else(|| git(&["rev-parse", "HEAD"])),
     )
 }
 
 /// Stores the run's screenshots and Baseline media, then the run itself.
-pub fn upload(client: &Client, files: &RunFiles, config: &Config) -> Result<(crate::wire::Receipt, usize)> {
+pub fn upload(
+    client: &Client,
+    files: &RunFiles,
+    config: &Config,
+) -> Result<(crate::wire::Receipt, usize)> {
     let mut sent = 0;
     let mut seen = BTreeSet::new();
     for (hash, path) in &files.media {
@@ -252,7 +370,8 @@ mod tests {
     use super::*;
 
     fn project(name: &str) -> (PathBuf, Config) {
-        let dir = std::env::temp_dir().join(format!("hunt-remote-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hunt-remote-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("features/__snapshots__")).unwrap();
         std::fs::write(
@@ -303,14 +422,30 @@ mod tests {
         )
         .unwrap();
         std::fs::write(run.join("map.json"), r#"{"nodes":[]}"#).unwrap();
-        std::fs::write(run.join("videos.json"), r#"[{"scenario_id":"/x/features/a.feature:3","hash":"h"}]"#).unwrap();
-        let meta = RunMeta { branch: Some("main".into()), commit: Some("abc".into()), environment: None, messages: None, map: None };
+        std::fs::write(
+            run.join("videos.json"),
+            r#"[{"scenario_id":"/x/features/a.feature:3","hash":"h"}]"#,
+        )
+        .unwrap();
+        let meta = RunMeta {
+            branch: Some("main".into()),
+            commit: Some("abc".into()),
+            environment: None,
+            messages: None,
+            map: None,
+        };
         let files = build_upload(&config, "r1", meta).unwrap();
         assert_eq!(files.upload.screens.len(), 2);
-        assert_eq!(files.upload.screens[0].hash.as_deref(), Some(sha256_hex(b"pixels").as_str()));
+        assert_eq!(
+            files.upload.screens[0].hash.as_deref(),
+            Some(sha256_hex(b"pixels").as_str())
+        );
         assert_eq!(files.upload.screens[1].hash, None);
         assert!(files.upload.messages.is_none());
-        assert!(files.upload.map.is_some(), "map.json is picked up when present");
+        assert!(
+            files.upload.map.is_some(),
+            "map.json is picked up when present"
+        );
         assert_eq!(files.upload.videos[0].hash, "h");
         assert_eq!(files.media.len(), 1);
         assert_eq!(latest_run(&config).unwrap(), "r1");

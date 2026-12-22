@@ -16,6 +16,7 @@ flake    = ".#hunt"
 bin      = "bin/hunt"
 version_files = [
   "Cargo.lock",
+  "crates/hunt-assets/Cargo.lock",
   "crates/*/Cargo.toml",
   "packages/hunt/package.json",
   "packages/hunt/package-lock.json",

@@ -1,7 +1,12 @@
 # The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
 # other repos (the Rig `hunt` layer) can build them from a checkout of this one
 # without evaluating its flake.
-{ lib, rustPlatform, buildNpmPackage, jq }:
+{
+  lib,
+  rustPlatform,
+  buildNpmPackage,
+  jq,
+}:
 let
   root = ../.;
   # The Rust workspace only; examples, docs and scripts are not build inputs.
@@ -13,8 +18,26 @@ let
       (root + "/crates")
     ];
   };
+  # Writes the asset bundle of a Hunt binary (the hosted pages' stylesheets,
+  # scripts and fonts). Its own Cargo workspace, so its TLS stack stays out
+  # of `hunt`.
+  hunt-assets = rustPlatform.buildRustPackage {
+    pname = "hunt-assets";
+    version = "0.4.0";
+    src = lib.fileset.toSource {
+      root = root + "/crates/hunt-assets";
+      fileset = root + "/crates/hunt-assets";
+    };
+    cargoLock.lockFile = root + "/crates/hunt-assets/Cargo.lock";
+    # aws-lc-sys (under ureq's rustls) builds its bundled sources; nixpkgs
+    # would make it look for a system copy instead.
+    dontCargoUseSystemLibs = true;
+    doCheck = false;
+  };
 in
 {
+  inherit hunt-assets;
+
   # The CLI: `hunt run`, `hunt explore`, `hunt serve`, `hunt upload`...
   hunt = rustPlatform.buildRustPackage {
     pname = "hunt";
@@ -24,14 +47,27 @@ in
       lockFile = root + "/Cargo.lock";
       # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
       outputHashes."slopkit-analytics-0.3.0" = "sha256-77sCr3NR+OmorebRAmqw7CURmoGWhohATam8jEdLOjM=";
+      # The rev of slopkit-ui in crates/hunt-server/Cargo.toml.
+      outputHashes."slopkit-ui-0.1.0" = "sha256-zY920UUDhWf5SFE8yppEDn6aQQyICpbYJhM2+YCFxaM=";
     };
-    cargoBuildFlags = [ "--package" "hunt-cli" ];
+    cargoBuildFlags = [
+      "--package"
+      "hunt-cli"
+    ];
+    # `hunt serve` loads its pages' assets from bin/assets. The bundler reads
+    # the source paths the binary records, so it runs here, where they exist.
+    postInstall = ''
+      ${lib.getExe' hunt-assets "hunt-assets"} $out/bin/hunt $out/bin/assets
+    '';
     # The tests start Postgres, browsers and Step Hosts; run them in the dev
     # shell (`test`), not in the sandbox.
     doCheck = false;
     meta = {
       description = "End-to-end testing toolkit for deployed products (Gherkin Scenarios, Snapshots, Experience Map)";
-      license = [ lib.licenses.mit lib.licenses.asl20 ];
+      license = [
+        lib.licenses.mit
+        lib.licenses.asl20
+      ];
       mainProgram = "hunt";
     };
   };

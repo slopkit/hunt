@@ -10,14 +10,26 @@ axum = "0.8"
 base64 = "0.22"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 hunt-remote = { version = "0.4.0", path = "../hunt-remote" }
+hunt-terminal = { version = "0.4.0", path = "../hunt-terminal" }
+hunt-view = { version = "0.4.0", path = "../hunt-view" }
 resvg = "0.45"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10"
 tokio = { version = "1.54.1", features = ["full"] }
+# The viewer's pages: Topcoat with SlopKit UI's vk-* components and Hunt palette.
+# `slopkit-ui` is pinned to a commit of slopkit/ui; nix/package.nix carries its hash.
+topcoat = { version = "0.12.1", default-features = false, features = ["asset", "router", "serve", "tower", "view"] }
+# `asset!` expands to paths in `topcoat_asset`.
+topcoat-asset = "0.12.1"
+slopkit-ui = { git = "https://gitlab.techtailors.net/slopkit/ui.git", rev = "1af45b2930fe6ffe7c6d7866e9c038529aef3c96" }
+tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
+# Bundles the assets the test binary declares, so page tests render. Its
+# ureq brings aws-lc into test builds only; shipped binaries stay on ring.
+topcoat-asset = { version = "0.12.1", features = ["bundler"] }
+http-body-util = "0.1"
 
 [[bin]]
 name = "hunt-server"

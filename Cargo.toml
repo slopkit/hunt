@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/hunt-core", "crates/hunt-terminal", "crates/hunt-cli", "crates/hunt-remote", "crates/hunt-server"]
+members = ["crates/hunt-view", "crates/hunt-core", "crates/hunt-terminal", "crates/hunt-cli", "crates/hunt-remote", "crates/hunt-server"]
+# Its own workspace: the asset bundler downloads with ureq, whose rustls
+# brings aws-lc. Kept apart so feature unification never puts it in `hunt`.
+exclude = ["crates/hunt-assets"]
 
 [workspace.package]
 edition = "2024"

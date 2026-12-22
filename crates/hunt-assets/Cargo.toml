@@ -1,0 +1,11 @@
+[package]
+name = "hunt-assets"
+version = "0.4.0"
+edition = "2024"
+description = "Writes the asset bundle for a Hunt binary: the pages' stylesheets, scripts and fonts, next to the binary."
+
+[dependencies]
+topcoat-asset = { version = "0.12.1", features = ["bundler"] }
+
+# Not a member of the Hunt workspace; see the root Cargo.toml.
+[workspace]

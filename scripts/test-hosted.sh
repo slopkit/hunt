@@ -10,6 +10,7 @@ cd "$root"
 (cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
 (cd examples/hosted && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
+scripts/bundle-assets.sh
 hunt="$root/target/debug/hunt"
 work="$(mktemp -d)"
 server_pid=""
