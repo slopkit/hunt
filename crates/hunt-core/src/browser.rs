@@ -187,7 +187,10 @@ impl AgentBrowser {
 
     /// Runs `record <args>`, giving up after [`VIDEO_TIMEOUT`].
     async fn record(&self, session: &str, args: &[&str]) -> Result<Value, RpcError> {
-        let args: Vec<String> = std::iter::once("record").chain(args.iter().copied()).map(String::from).collect();
+        let args: Vec<String> = std::iter::once("record")
+            .chain(args.iter().copied())
+            .map(String::from)
+            .collect();
         tokio::time::timeout(VIDEO_TIMEOUT, self.exec(session, &args))
             .await
             .unwrap_or_else(|_| Err(failure("agent-browser record timed out".into())))
@@ -196,7 +199,13 @@ impl AgentBrowser {
     /// Starts recording a session. A failure never fails the Step.
     async fn start_video(&self, session: &str) -> Option<PathBuf> {
         let path = self.video_dir.as_ref()?.join(format!("{session}.mp4"));
-        match self.record(session, &["start", &path.display().to_string(), "--fps", VIDEO_FPS]).await {
+        match self
+            .record(
+                session,
+                &["start", &path.display().to_string(), "--fps", VIDEO_FPS],
+            )
+            .await
+        {
             Ok(_) => Some(path),
             Err(e) => {
                 self.warn_video(&e.message);
@@ -210,19 +219,24 @@ impl AgentBrowser {
     pub async fn step_started(&self, scenario_id: &str, trace_id: &str, trace: &StepTrace) {
         let session = {
             let mut sessions = self.sessions.lock().await;
-            let s = sessions.entry(scenario_id.to_string()).or_insert_with(|| Session {
-                name: format!("hunt-{}-{}", self.run_id, &trace_id[..12]),
-                opened: false,
-                trace: None,
-                shots: 0,
-                video: None,
-            });
+            let s = sessions
+                .entry(scenario_id.to_string())
+                .or_insert_with(|| Session {
+                    name: format!("hunt-{}-{}", self.run_id, &trace_id[..12]),
+                    opened: false,
+                    trace: None,
+                    shots: 0,
+                    video: None,
+                });
             s.trace = Some(trace.clone());
             s.opened.then(|| s.name.clone())
         };
         if let Some(name) = session {
             if let Err(e) = self.set_headers(&name, trace).await {
-                eprintln!("hunt: cannot set trace headers on browser {name}: {}", e.message);
+                eprintln!(
+                    "hunt: cannot set trace headers on browser {name}: {}",
+                    e.message
+                );
             }
         }
     }
@@ -253,8 +267,11 @@ impl AgentBrowser {
 
     async fn set_headers(&self, session: &str, trace: &StepTrace) -> Result<Value, RpcError> {
         let headers = json!({ "traceparent": trace.traceparent, "baggage": trace.baggage });
-        self.exec(session, &["set".into(), "headers".into(), headers.to_string()])
-            .await
+        self.exec(
+            session,
+            &["set".into(), "headers".into(), headers.to_string()],
+        )
+        .await
     }
 
     /// Runs one agent-browser command in `session` and returns its `data`.
@@ -428,7 +445,10 @@ impl AgentBrowser {
 
     /// Where a Screen's screenshot goes for this run.
     pub fn screen_path(&self, scenario_id: &str, file: &str) -> PathBuf {
-        self.artifacts.join(slug(scenario_id)).join("screens").join(file)
+        self.artifacts
+            .join(slug(scenario_id))
+            .join("screens")
+            .join(file)
     }
 
     /// Handles a `browser.*` call from a Step.
@@ -459,7 +479,8 @@ impl AgentBrowser {
             "browser.click" => self.exec(&session, &target()?.args("click", None)).await,
             "browser.fill" => {
                 let value = str_param("value")?;
-                self.exec(&session, &target()?.args("fill", Some(&value))).await
+                self.exec(&session, &target()?.args("fill", Some(&value)))
+                    .await
             }
             "browser.press" => {
                 let key = str_param("key")?;
@@ -468,7 +489,8 @@ impl AgentBrowser {
             "browser.text" => {
                 let data = match target()? {
                     Target::Css(css) | Target::CssObj { css } => {
-                        self.exec(&session, &["get".into(), "text".into(), css]).await?
+                        self.exec(&session, &["get".into(), "text".into(), css])
+                            .await?
                     }
                     other => self.exec(&session, &other.args("text", None)).await?,
                 };
@@ -516,7 +538,10 @@ impl AgentBrowser {
                 self.exec(&session, &args).await?;
                 Ok(json!({ "path": path }))
             }
-            "browser.vitals" => self.exec(&session, &["vitals".into(), "--json".into()]).await,
+            "browser.vitals" => {
+                self.exec(&session, &["vitals".into(), "--json".into()])
+                    .await
+            }
             "browser.a11y" => self.exec(&session, &["a11y".into(), "--json".into()]).await,
             other => Err(RpcError {
                 code: RpcError::METHOD_NOT_FOUND,
@@ -557,7 +582,13 @@ pub(crate) fn slug(scenario_id: &str) -> String {
 
 pub(crate) fn slug_str(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .split('-')
         .filter(|p| !p.is_empty())
@@ -571,13 +602,17 @@ mod tests {
 
     #[test]
     fn maps_targets_to_agent_browser_args() {
-        let t: Target = serde_json::from_value(json!({"role": "button", "name": "Sign up"})).unwrap();
+        let t: Target =
+            serde_json::from_value(json!({"role": "button", "name": "Sign up"})).unwrap();
         assert_eq!(
             t.args("click", None),
             ["find", "role", "button", "click", "--name", "Sign up"]
         );
         let t: Target = serde_json::from_value(json!({"label": "Email"})).unwrap();
-        assert_eq!(t.args("fill", Some("a@b.c")), ["find", "label", "Email", "fill", "a@b.c"]);
+        assert_eq!(
+            t.args("fill", Some("a@b.c")),
+            ["find", "label", "Email", "fill", "a@b.c"]
+        );
         let t: Target = serde_json::from_value(json!("button.primary")).unwrap();
         assert_eq!(t.args("click", None), ["click", "button.primary"]);
     }
