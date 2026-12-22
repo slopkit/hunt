@@ -78,16 +78,20 @@ fn default_max_rows() -> usize {
 
 impl DataSourceConfig {
     fn kind(&self, url: &str) -> Kind {
-        let mysql = ["mysql://", "mariadb://"].iter().any(|s| url.starts_with(s));
-        self.kind.unwrap_or(if mysql { Kind::Mysql } else { Kind::Postgres })
+        let mysql = ["mysql://", "mariadb://"]
+            .iter()
+            .any(|s| url.starts_with(s));
+        self.kind
+            .unwrap_or(if mysql { Kind::Mysql } else { Kind::Postgres })
     }
 
     pub fn resolve_url(&self, name: &str) -> Result<String> {
         match (&self.url, &self.url_env) {
             (Some(_), Some(_)) => bail!("data source {name}: set `url` or `url_env`, not both"),
             (Some(url), None) => Ok(url.clone()),
-            (None, Some(var)) => std::env::var(var)
-                .with_context(|| format!("data source {name}: environment variable {var} is not set")),
+            (None, Some(var)) => std::env::var(var).with_context(|| {
+                format!("data source {name}: environment variable {var} is not set")
+            }),
             (None, None) => bail!("data source {name}: set `url` or `url_env`"),
         }
     }
@@ -245,7 +249,10 @@ impl PostgresSource {
             let rows = client.query(WRITE_PRIVILEGES, &[]).await?;
             if !rows.is_empty() {
                 let what = rows.iter().map(|r| r.get::<_, String>(0)).collect();
-                let user: String = client.query_one("select current_user::text", &[]).await?.get(0);
+                let user: String = client
+                    .query_one("select current_user::text", &[])
+                    .await?
+                    .get(0);
                 bail!(refusal(&self.name, &user, what));
             }
         }
@@ -269,7 +276,10 @@ impl PostgresSource {
             sql.trim().trim_end_matches(';').to_string()
         };
         let wrapped = if self.layers.queries_only {
-            format!("select row_to_json(t)::text from (\n{sql}\n) t limit {}", self.config.max_rows + 1)
+            format!(
+                "select row_to_json(t)::text from (\n{sql}\n) t limit {}",
+                self.config.max_rows + 1
+            )
         } else {
             sql
         };
@@ -296,7 +306,8 @@ impl PostgresSource {
                 );
             }
             let texts: Vec<TextParam> = params.iter().map(text_param).collect();
-            let refs: Vec<&(dyn ToSql + Sync)> = texts.iter().map(|t| t as &(dyn ToSql + Sync)).collect();
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                texts.iter().map(|t| t as &(dyn ToSql + Sync)).collect();
             if !self.layers.queries_only {
                 // Only reachable from tests that turn the layer off.
                 let n = client.execute(&statement, &refs).await?;
@@ -320,9 +331,14 @@ impl PostgresSource {
                 *guard = None;
             }
         }
-        result.map_err(|e| match e.downcast_ref::<tokio_postgres::Error>().and_then(|e| e.as_db_error()) {
-            Some(db) => anyhow!("{}: {}", db.severity(), db.message()),
-            None => e,
+        result.map_err(|e| {
+            match e
+                .downcast_ref::<tokio_postgres::Error>()
+                .and_then(|e| e.as_db_error())
+            {
+                Some(db) => anyhow!("{}: {}", db.severity(), db.message()),
+                None => e,
+            }
         })
     }
 }
@@ -335,7 +351,11 @@ fn refusal(source: &str, role: &str, mut what: Vec<String>) -> String {
         "data source {source}: refusing to use role {role:?}, which can write: {}{}. \
          Connect with a role that only has SELECT.",
         what.join("; "),
-        if more > 0 { format!("; and {more} more") } else { String::new() }
+        if more > 0 {
+            format!("; and {more} more")
+        } else {
+            String::new()
+        }
     )
 }
 
@@ -366,7 +386,13 @@ fn queries_only(sql: &str) -> Result<String> {
     if !(word.starts_with('(') || ["select", "with", "values", "table"].contains(&word.as_str())) {
         bail!(
             "a Data Source takes queries only (SELECT, WITH, VALUES or TABLE), not: {}",
-            trimmed.lines().next().unwrap_or("").chars().take(60).collect::<String>()
+            trimmed
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect::<String>()
         );
     }
     Ok(trimmed.to_string())
@@ -446,10 +472,12 @@ impl DataSources {
             data: None,
         };
         match name {
-            Some(n) => self
-                .sources
-                .get(n)
-                .ok_or_else(|| fail(format!("no data source {n:?}; configured: {:?}", self.names()))),
+            Some(n) => self.sources.get(n).ok_or_else(|| {
+                fail(format!(
+                    "no data source {n:?}; configured: {:?}",
+                    self.names()
+                ))
+            }),
             None if self.sources.len() == 1 => Ok(self.sources.values().next().expect("one")),
             None if self.sources.is_empty() => Err(fail(
                 "no data source: add [data_sources.<name>] to hunt.toml".into(),
@@ -464,12 +492,19 @@ impl DataSources {
     pub async fn handle(&self, params: Value) -> Result<Value, RpcError> {
         let name = params.get("source").and_then(Value::as_str);
         let source = self.get(name)?;
-        let sql = params.get("sql").and_then(Value::as_str).ok_or_else(|| RpcError {
-            code: RpcError::INVALID_PARAMS,
-            message: "db.query needs `sql`".into(),
-            data: None,
-        })?;
-        let args = params.get("params").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sql = params
+            .get("sql")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError {
+                code: RpcError::INVALID_PARAMS,
+                message: "db.query needs `sql`".into(),
+                data: None,
+            })?;
+        let args = params
+            .get("params")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let rows = source.query(sql, &args).await.map_err(|e| RpcError {
             code: RpcError::INTERNAL,
             message: format!("{e:#}"),
@@ -485,10 +520,32 @@ mod tests {
 
     #[test]
     fn accepts_only_queries() {
-        for ok in ["select 1", "  SELECT 1;", "with a as (select 1) select * from a", "values (1)", "table users", "(select 1) union (select 2)", "-- hi\nselect 1", "/* x */ select 1"] {
+        for ok in [
+            "select 1",
+            "  SELECT 1;",
+            "with a as (select 1) select * from a",
+            "values (1)",
+            "table users",
+            "(select 1) union (select 2)",
+            "-- hi\nselect 1",
+            "/* x */ select 1",
+        ] {
             assert!(queries_only(ok).is_ok(), "{ok}");
         }
-        for bad in ["insert into t values (1)", "update t set a = 1", "delete from t", "drop table t", "truncate t", "create table t()", "commit", "set transaction read write", "begin", "call p()", "explain select 1", "copy t from stdin"] {
+        for bad in [
+            "insert into t values (1)",
+            "update t set a = 1",
+            "delete from t",
+            "drop table t",
+            "truncate t",
+            "create table t()",
+            "commit",
+            "set transaction read write",
+            "begin",
+            "call p()",
+            "explain select 1",
+            "copy t from stdin",
+        ] {
             assert!(queries_only(bad).is_err(), "{bad}");
         }
     }
@@ -505,7 +562,8 @@ mod tests {
     fn needs_a_url() {
         let c: DataSourceConfig = toml::from_str("kind = \"postgres\"").unwrap();
         assert!(c.resolve_url("x").is_err());
-        let c: DataSourceConfig = toml::from_str("url = \"postgres://u@h/d\"\nurl_env = \"X\"").unwrap();
+        let c: DataSourceConfig =
+            toml::from_str("url = \"postgres://u@h/d\"\nurl_env = \"X\"").unwrap();
         assert!(c.resolve_url("x").is_err());
     }
 }
