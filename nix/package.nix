@@ -23,7 +23,7 @@ let
   # of `hunt`.
   hunt-assets = rustPlatform.buildRustPackage {
     pname = "hunt-assets";
-    version = "0.5.0";
+    version = "0.5.1";
     src = lib.fileset.toSource {
       root = root + "/crates/hunt-assets";
       fileset = root + "/crates/hunt-assets";
@@ -41,7 +41,7 @@ in
   # The CLI: `hunt run`, `hunt explore`, `hunt serve`, `hunt upload`...
   hunt = rustPlatform.buildRustPackage {
     pname = "hunt";
-    version = "0.5.0";
+    version = "0.5.1";
     src = rustSrc;
     cargoLock = {
       lockFile = root + "/Cargo.lock";
@@ -77,7 +77,7 @@ in
   # symlink into a product's node_modules (or NODE_PATH) finds it.
   hunt-sdk = buildNpmPackage {
     pname = "slopkit-hunt-sdk";
-    version = "0.5.0";
+    version = "0.5.1";
     src = root + "/packages/hunt";
     npmDepsHash = "sha256-d7NJtFnOyU8ijt6my5xus2V3PnHf7uT2giXp+Rix6QM=";
     # `npmDepsHash` covers package-lock.json, and that file states the package's own

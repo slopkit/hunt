@@ -1,11 +1,11 @@
 [package]
 name = "hunt-terminal"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Hunt's Tapes: VHS-driven command-line tests, asciinema Recordings and Aligned Comparisons"
 
 [dependencies]
-hunt-view = { version = "0.5.0", path = "../hunt-view" }
+hunt-view = { version = "0.5.1", path = "../hunt-view" }
 anyhow = "1.0.105"
 glob = "0.3.4"
 regex = "1"

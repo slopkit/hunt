@@ -1,6 +1,6 @@
 [package]
 name = "hunt-assets"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Writes the asset bundle for a Hunt binary: the pages' stylesheets, scripts and fonts, next to the binary."
 
