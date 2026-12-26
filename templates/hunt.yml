@@ -124,12 +124,22 @@ spec:
           [ -n "$[[ inputs.hunt_version ]]" ] || { echo "hunt component: set the hunt_version input"; exit 1; }
           url="$(printf '%s' "$[[ inputs.download_url ]]" | sed "s|{version}|$[[ inputs.hunt_version ]]|g")"
           mkdir -p "$HOME/.local/bin"
-          curl --fail --silent --show-error --location --header "JOB-TOKEN: $CI_JOB_TOKEN" -o "$HOME/.local/bin/hunt" "$url"
+          # Headers with a token come from stdin: arguments show in `ps`.
+          printf 'JOB-TOKEN: %s\n' "$CI_JOB_TOKEN" |
+            curl --fail --silent --show-error --location --header @- -o "$HOME/.local/bin/hunt" "$url"
           chmod +x "$HOME/.local/bin/hunt"
           export PATH="$HOME/.local/bin:$PATH" ;;
         cargo)
           [ -n "$[[ inputs.hunt_version ]]" ] || { echo "hunt component: set the hunt_version input"; exit 1; }
-          cargo install --locked --git "$CI_SERVER_PROTOCOL://gitlab-ci-token:$CI_JOB_TOKEN@$CI_SERVER_FQDN/slopkit/hunt.git" --tag "$[[ inputs.hunt_version ]]" hunt-cli
+          # git asks the helper, which reads the token from the environment: a
+          # token in the URL shows in `ps`. cargo's own git does not read
+          # GIT_CONFIG_*, the git command does.
+          CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="credential.$CI_SERVER_PROTOCOL://$CI_SERVER_FQDN.helper" \
+            GIT_CONFIG_VALUE_0='!f() { test "$1" = get || exit 0; echo username=gitlab-ci-token; echo "password=$CI_JOB_TOKEN"; }; f' \
+            GIT_CONFIG_KEY_1="url.$CI_SERVER_PROTOCOL://$CI_SERVER_FQDN/.insteadOf" \
+            GIT_CONFIG_VALUE_1="$CI_SERVER_PROTOCOL://$CI_SERVER_FQDN/" \
+            cargo install --locked --git "$CI_SERVER_PROTOCOL://$CI_SERVER_FQDN/slopkit/hunt.git" --tag "$[[ inputs.hunt_version ]]" hunt-cli
           export PATH="$HOME/.cargo/bin:$PATH" ;;
       esac
       hunt --version
@@ -171,12 +181,12 @@ spec:
           api="$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests/$CI_MERGE_REQUEST_IID/notes"
           note_id=""
           if command -v jq >/dev/null 2>&1; then
-            note_id="$(curl -sS --header "PRIVATE-TOKEN: $gl_token" "$api?per_page=100&sort=desc" | jq -r '[.[]? | select(.body | startswith("<!-- hunt-run-overview -->"))][0].id // empty')"
+            note_id="$(printf 'PRIVATE-TOKEN: %s\n' "$gl_token" | curl -sS --header @- "$api?per_page=100&sort=desc" | jq -r '[.[]? | select(.body | startswith("<!-- hunt-run-overview -->"))][0].id // empty')"
           fi
           if [ -n "$note_id" ]; then
-            curl -sS --fail -X PUT --header "PRIVATE-TOKEN: $gl_token" --data-urlencode "body=$body" "$api/$note_id" >/dev/null || echo "hunt component: could not update the MR note"
+            printf 'PRIVATE-TOKEN: %s\n' "$gl_token" | curl -sS --fail -X PUT --header @- --data-urlencode "body=$body" "$api/$note_id" >/dev/null || echo "hunt component: could not update the MR note"
           else
-            curl -sS --fail -X POST --header "PRIVATE-TOKEN: $gl_token" --data-urlencode "body=$body" "$api" >/dev/null || echo "hunt component: could not post the MR note"
+            printf 'PRIVATE-TOKEN: %s\n' "$gl_token" | curl -sS --fail -X POST --header @- --data-urlencode "body=$body" "$api" >/dev/null || echo "hunt component: could not post the MR note"
           fi
         fi
       }
@@ -202,7 +212,7 @@ $[[ inputs.job_prefix ]]-mr:
     - |
       # The index: a local file, the Hosted Service, or the latest Mapping Run job's artifact.
       if [ ! -f .hunt/index.json ]; then
-        curl -sS --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" -o .hunt/index.json \
+        printf 'JOB-TOKEN: %s\n' "$CI_JOB_TOKEN" | curl -sS --fail --header @- -o .hunt/index.json \
           "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$CI_DEFAULT_BRANCH/raw/$(printf '%s' "$[[ inputs.project_dir ]]/.hunt/index.json" | sed 's|^\./||')?job=$[[ inputs.job_prefix ]]-mapping" 2>/dev/null \
           || rm -f .hunt/index.json
       fi
