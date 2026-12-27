@@ -9,3 +9,10 @@ topcoat-asset = { version = "0.12.1", features = ["bundler"] }
 
 # Not a member of the Hunt workspace; see the root Cargo.toml.
 [workspace]
+
+# Full debug info is most of target/. Panics keep file and line for our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
