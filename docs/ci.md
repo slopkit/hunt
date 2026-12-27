@@ -48,7 +48,7 @@ Then, in the product's project settings:
 |---|---|---|
 | `hunt_version` | none | Hunt release. Required for `download` and `cargo`. Pin it |
 | `install_method` | `download` | `download` fetches `download_url` (`{version}` replaced; default the project's generic package registry, `hunt-linux-amd64`, a cram self-extracting binary that needs no Nix), `cargo` installs the tag `<hunt_version>` from the repository, `none` when `hunt` is already in the image |
-| `image` | `node:24-bookworm` | needs git, curl, sed and the runtime of your Step Host. Add `jq` to update the merge request note in place instead of posting a new one |
+| `image` | `node:26-bookworm` | needs git, curl, sed and the runtime of your Step Host. Add `jq` to update the merge request note in place instead of posting a new one |
 | `setup_command` | none | shell run in `project_dir` after the install: dependencies, the browser |
 | `project_dir` | `.` | where `hunt.toml` is |
 | `workers` | `4` | Step Hosts; `@controlled` Scenarios still run alone |
