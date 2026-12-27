@@ -13,7 +13,7 @@ state="$(mktemp -d)"
 jetlag_pid=""
 trap '[ -n "$jetlag_pid" ] && kill "$jetlag_pid" 2>/dev/null; rm -rf "$state"' EXIT
 (cd "$jetlag_dir" && go build -o "$state/jetlag" ./cmd/jetlag)
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 (cd examples/clock && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 

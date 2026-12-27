@@ -14,7 +14,7 @@ if [ -z "$bin" ] || [ ! -x "$bin/initdb" ]; then
   echo "skip: no Postgres (initdb not on PATH, set HUNT_POSTGRES_BIN)"
   exit 0
 fi
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 (cd examples/datasource && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 

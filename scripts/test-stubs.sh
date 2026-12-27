@@ -9,7 +9,7 @@ if [ ! -x "$decoy_bin" ]; then
   echo "skip: no Decoy binary at $decoy_bin (set DECOY_BIN)"
   exit 0
 fi
-(cd packages/hunt && npx tsc -p .)
+(cd packages/hunt && npm run build --silent)
 (cd examples/stubs && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 
