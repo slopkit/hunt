@@ -13,21 +13,21 @@
  * in `hunt.toml` (Node, Bun or Deno). Terms follow Hunt's CONTEXT.md.
  */
 
-import type { Browser } from "./browser.js";
-import type { StubCall, StubCallFilter, StubRule } from "./stubs.js";
-import type { Clock } from "./clock.js";
-import type { Db } from "./db.js";
-import type { Terminal } from "./terminal.js";
-import type { Expectation, ScreenOptions, ScreenResult } from "./snapshot.js";
+import type { Browser } from "./browser.ts";
+import type { StubCall, StubCallFilter, StubRule } from "./stubs.ts";
+import type { Clock } from "./clock.ts";
+import type { Db } from "./db.ts";
+import type { Terminal } from "./terminal.ts";
+import type { Expectation, ScreenOptions, ScreenResult } from "./snapshot.ts";
 
-export type { Browser, Target } from "./browser.js";
-export type { Db, DataSource, Row } from "./db.js";
-export type { Terminal, TapeRun, TapeCommand, TapeExpectation, TapeOptions } from "./terminal.js";
+export type { Browser, Target } from "./browser.ts";
+export type { Db, DataSource, Row } from "./db.ts";
+export type { Terminal, TapeRun, TapeCommand, TapeExpectation, TapeOptions } from "./terminal.ts";
 
-export { ClockDriver } from "./clock.js";
-export { Serializer, hideKeys, serialize } from "./snapshot.js";
-export type { Expectation, ScreenOptions, ScreenResult, SerializerDefinition, SnapshotOutcome } from "./snapshot.js";
-export type { Clock, ClockDriverDefinition, Offset } from "./clock.js";
+export { ClockDriver } from "./clock.ts";
+export { Serializer, hideKeys, serialize } from "./snapshot.ts";
+export type { Expectation, ScreenOptions, ScreenResult, SerializerDefinition, SnapshotOutcome } from "./snapshot.ts";
+export type { Clock, ClockDriverDefinition, Offset } from "./clock.ts";
 
 export type {
   PathMatch,
@@ -38,7 +38,7 @@ export type {
   StubResponse,
   StubRule,
   StubWithHandler,
-} from "./stubs.js";
+} from "./stubs.ts";
 
 export const PROTOCOL_VERSION = "0.1";
 

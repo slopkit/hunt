@@ -8,7 +8,7 @@ cd "$root"
 for tool in vhs asciinema agg ffmpeg; do
   command -v "$tool" >/dev/null || { echo "skip: $tool not on PATH"; exit 0; }
 done
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 (cd examples/terminal && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 hunt="$root/target/debug/hunt"
