@@ -7,6 +7,11 @@
 # them at https://hunt.slopkit.dev/.well-known/cram (component inputs
 # `website_project` and `website_token` in .gitlab-ci.yml).
 
+[project]
+# The gpg key "SlopKit releases" (group variable CRAM_RELEASE_KEY, `sign_key` in
+# .gitlab-ci.yml). With it listed, an unsigned release fails.
+trusted_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZwtJymGjIX9mj3pAPwIcA/cCK3ieyJ4OrjSKhaAUHW"]
+
 [[app]]
 name     = "hunt"
 version  = "0.5.1"
