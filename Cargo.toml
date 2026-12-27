@@ -8,3 +8,10 @@ exclude = ["crates/hunt-assets"]
 [workspace.package]
 edition = "2024"
 license = "EUPL-1.2"
+
+# Full debug info is most of target/. Panics keep file and line for our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
