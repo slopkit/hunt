@@ -1,6 +1,6 @@
 {
   "name": "@slopkit/hunt",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Step definition SDK and Step Host for SlopKit Hunt",
   "license": "EUPL-1.2",
   "type": "module",
@@ -13,16 +13,20 @@
     },
     "./host": "./dist/host.js"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
-    "build": "tsc -p .",
-    "prepare": "tsc -p ."
+    "check": "tsc && oxlint",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@cucumber/cucumber-expressions": "^18.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
-    "typescript": "^5.9.0"
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2"
   }
 }

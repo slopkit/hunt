@@ -3,7 +3,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 (cd examples/basic && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 for runtime in node bun "deno run -A"; do

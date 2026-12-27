@@ -7,7 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 for t in yq jq python3 git curl; do command -v "$t" >/dev/null || { echo "skip: $t not found"; exit 0; }; done
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 (cd examples/hosted && npm install --no-audit --no-fund >/dev/null 2>&1)
 cargo build -q
 scripts/bundle-assets.sh

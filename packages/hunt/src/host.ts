@@ -21,13 +21,13 @@ import {
   type ScenarioInfo,
   type StepDefinition,
   type StepTrace,
-} from "./index.js";
-import { addStub, removeStubs, stubCalls } from "./stubs.js";
-import { browserDriver, makeClock, resetClock } from "./clock.js";
-import { makeExpect, makeScreen } from "./snapshot.js";
-import { makeBrowser } from "./browser.js";
-import { makeTerminal } from "./terminal.js";
-import { makeDb } from "./db.js";
+} from "./index.ts";
+import { addStub, removeStubs, stubCalls } from "./stubs.ts";
+import { browserDriver, makeClock, resetClock } from "./clock.ts";
+import { makeExpect, makeScreen } from "./snapshot.ts";
+import { makeBrowser } from "./browser.ts";
+import { makeTerminal } from "./terminal.ts";
+import { makeDb } from "./db.ts";
 
 // Keep stdout clean for the protocol.
 for (const name of ["log", "info", "debug"] as const) {

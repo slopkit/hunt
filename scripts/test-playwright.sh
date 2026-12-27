@@ -11,7 +11,7 @@ if [ -z "${PLAYWRIGHT_VERSION:-}" ]; then
   echo "skip: PLAYWRIGHT_VERSION is not set"
   exit 0
 fi
-(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npx tsc -p .)
+(cd packages/hunt && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build --silent)
 cargo build -q
 hunt="$root/target/debug/hunt"
 work="$(mktemp -d)"

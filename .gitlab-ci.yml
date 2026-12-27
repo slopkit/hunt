@@ -117,3 +117,16 @@ wait:
 protector:check:
   tags:
     - nix
+
+# TypeScript 7 and oxlint. The published SDK is the only thing compiled.
+check:types:
+  stage: check
+  tags: [nix]
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  script:
+    - nix shell nixpkgs#nodejs_26 -c sh -euc 'cd packages/hunt && npm ci && npm run check'

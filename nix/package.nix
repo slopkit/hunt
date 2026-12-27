@@ -24,7 +24,7 @@ let
   # of `hunt`.
   hunt-assets = rustPlatform.buildRustPackage {
     pname = "hunt-assets";
-    version = "0.5.1";
+    version = "0.5.2";
     src = lib.fileset.toSource {
       root = root + "/crates/hunt-assets";
       fileset = root + "/crates/hunt-assets";
@@ -42,7 +42,7 @@ in
   # The CLI: `hunt run`, `hunt explore`, `hunt serve`, `hunt upload`...
   hunt = rustPlatform.buildRustPackage {
     pname = "hunt";
-    version = "0.5.1";
+    version = "0.5.2";
     src = rustSrc;
     cargoLock = {
       lockFile = root + "/Cargo.lock";
@@ -78,10 +78,10 @@ in
   # symlink into a product's node_modules (or NODE_PATH) finds it.
   hunt-sdk = buildNpmPackage {
     pname = "slopkit-hunt-sdk";
-    version = "0.5.1";
+    version = "0.5.2";
     src = root + "/packages/hunt";
     nodejs = nodejs_26;
-    npmDepsHash = "sha256-fjGHZtSMp2Laq01ONxNfawDpCs9pbS3qfsPDfTux5sA=";
+    npmDepsHash = "sha256-jWNCTU5hAIKrNOIwA4jCWjXGQGwSNxMb7xjPiWyio20=";
     # `npmDepsHash` covers package-lock.json, and that file states the package's own
     # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
     # build sees (the dependency fetch runs the same step), so a release does not change the hash.
