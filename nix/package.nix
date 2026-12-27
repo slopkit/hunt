@@ -6,6 +6,7 @@
   rustPlatform,
   buildNpmPackage,
   jq,
+  nodejs_26,
 }:
 let
   root = ../.;
@@ -79,7 +80,8 @@ in
     pname = "slopkit-hunt-sdk";
     version = "0.5.2";
     src = root + "/packages/hunt";
-    npmDepsHash = "sha256-GceLbDgA8BBVc/l0fVlKm6AbxVo56NLG/Zrkp2Jt2oo=";
+    nodejs = nodejs_26;
+    npmDepsHash = "sha256-jWNCTU5hAIKrNOIwA4jCWjXGQGwSNxMb7xjPiWyio20=";
     # `npmDepsHash` covers package-lock.json, and that file states the package's own
     # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
     # build sees (the dependency fetch runs the same step), so a release does not change the hash.
