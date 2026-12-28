@@ -2,12 +2,15 @@
 //! components and the Hunt palette. Hunt's own pieces (result cells, triage
 //! rows, the Snapshot diff stage) come from `hunt-view`.
 //!
+//! - `/`: the projects the reader's token opens, each with its latest run.
 //! - `/p/{project}/`: the runs, with main's recent results and filters.
 //! - `/p/{project}/runs/{run_id}`: one run as a triage column.
 //! - `/p/{project}/runs/{run_id}/tapes/{tape}`: one Tape run and its Recording.
 //! - `/p/{project}/runs/{run_id}/tapes/{tape}/compare`: that Recording lined up against main's.
 //! - `/p/{project}/map`: the Experience Map.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use hunt_view::{Mark, icon};
@@ -39,7 +42,7 @@ use topcoat::{
 use crate::map::{ExperienceMap, coverage_label};
 use crate::model::{RunRecord, ScenarioResult, ScreenEntry, Status, TapeRecord, VideoEntry};
 use crate::triage::{self, Item, Kind, Novelty, RecordingDiff, Triage};
-use crate::{AppState, Need, authorize};
+use crate::{AppState, Need, TOKEN_COOKIE, authorize, open_projects};
 
 path_param!(project);
 path_param!(run_id);
@@ -86,7 +89,7 @@ fn access(cx: &Cx) -> Result<Option<(HeaderName, HeaderValue)>> {
     })
 }
 
-fn query(cx: &Cx) -> std::collections::HashMap<String, String> {
+fn query(cx: &Cx) -> HashMap<String, String> {
     request::uri(cx)
         .query()
         .map(|q| {
@@ -165,15 +168,30 @@ fn short(commit: &str) -> String {
 }
 
 /// Every page: the Hunt palette, SlopKit UI, Hunt's stylesheet and script,
-/// the navbar with the project's sections.
-#[layout("/p/{project}")]
+/// the navbar with the project's sections. "Projects" is there for a reader
+/// who can open it.
+#[layout("/")]
 pub async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
-    let p = project(cx).to_string();
     let path = request::uri(cx).path().to_string();
+    let p = path
+        .strip_prefix("/p/")
+        .map(|rest| rest.split('/').next().unwrap_or("").to_string())
+        .unwrap_or_default();
+    let in_project = !p.is_empty();
+    let all_projects = open_projects(state(cx), request::headers(cx), &HashMap::new()).is_some();
+    let brand_href = if in_project {
+        format!("/p/{p}/")
+    } else {
+        "/".into()
+    };
     let runs_href = format!("/p/{p}/");
     let map_href = format!("/p/{p}/map");
     let on_map = path.ends_with("/map");
-    let title = format!("{p} · Hunt");
+    let title = if in_project {
+        format!("{p} · Hunt")
+    } else {
+        "Projects · Hunt".into()
+    };
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -192,9 +210,14 @@ pub async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
             </head>
             <body>
                 vk_navbar(attrs: attributes! { label="Hunt" },
-                    (raw(hunt_view::brand(&p, Some(&runs_href))))
-                    <a href=(runs_href.clone()) aria-current=((!on_map).then_some("page"))>"Runs"</a>
-                    <a href=(map_href) aria-current=(on_map.then_some("page"))>"Experience Map"</a>
+                    (raw(hunt_view::brand(&p, Some(&brand_href))))
+                    if all_projects || !in_project {
+                        <a href="/" aria-current=((!in_project).then_some("page"))>"Projects"</a>
+                    }
+                    if in_project {
+                        <a href=(runs_href) aria-current=((!on_map).then_some("page"))>"Runs"</a>
+                        <a href=(map_href) aria-current=(on_map.then_some("page"))>"Experience Map"</a>
+                    }
                 )
                 <main class="h-main">(slot)</main>
                 <script src=(asset!("../../hunt-view/hunt.js")) defer=""></script>
@@ -203,7 +226,158 @@ pub async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     })
 }
 
+/* ---------- Projects ---------- */
+
+/// A project's newest run and main's recent results.
+struct ProjectView {
+    name: String,
+    latest: Arc<RunRecord>,
+    /// Oldest first.
+    main: Vec<Arc<RunRecord>>,
+}
+
+impl ProjectView {
+    fn load(s: &AppState, name: &str) -> Option<Self> {
+        let runs = s.store.runs(name);
+        let latest = runs.first()?.clone();
+        let mut main: Vec<_> = runs
+            .into_iter()
+            .filter(|r| r.branch == s.main_branch)
+            .take(12)
+            .collect();
+        main.reverse();
+        Some(ProjectView {
+            name: name.to_string(),
+            latest,
+            main,
+        })
+    }
+
+    fn fails_on_main(&self) -> bool {
+        self.main
+            .last()
+            .is_some_and(|r| r.status() == Status::Failed)
+    }
+}
+
+#[page("/")]
+pub async fn projects_page(cx: &Cx) -> Result<impl View> {
+    let s = state(cx);
+    let q = query(cx);
+    let (token, names) =
+        open_projects(s, request::headers(cx), &q).ok_or_else(|| unauthorized())?;
+    let cookie = (q.get("token") == Some(&token))
+        .then(|| {
+            HeaderValue::from_str(&format!(
+                "{TOKEN_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax"
+            ))
+            .ok()
+        })
+        .flatten()
+        .map(|v| (HeaderName::from_static("set-cookie"), v));
+
+    let mut with_runs = Vec::new();
+    let mut without_runs = Vec::new();
+    for name in &names {
+        match ProjectView::load(s, name) {
+            Some(v) => with_runs.push(v),
+            None => without_runs.push(name.clone()),
+        }
+    }
+    // What fails on main first, then the newest upload.
+    with_runs.sort_by_key(|v| Reverse((v.fails_on_main(), v.latest.uploaded_at_ms)));
+    let failing = with_runs.iter().filter(|v| v.fails_on_main()).count();
+    let main_branch = s.main_branch.clone();
+
+    Ok(view! {
+        (cookie)
+        <div class="h-head">
+            <div>
+                <h1 class="h-verdict"><span>"Projects"</span></h1>
+                <p class="h-meta">
+                    <span>(with_runs.len()) " of " (names.len()) " with runs"</span>
+                    if failing > 0 { <span class="bad">(failing) " failing on " (main_branch.clone())</span> }
+                </p>
+            </div>
+        </div>
+        if !with_runs.is_empty() {
+            <div class="h-projects">
+                vk_table(hover: true, stack_sm: true,
+                    <table>
+                        <thead><tr><th>"Project"</th><th>"Recent on " (main_branch.clone())</th><th>"Latest run"</th><th>"Branch"</th><th class="num">"Scenarios"</th><th class="num">"Tapes"</th><th>"Uploaded"</th></tr></thead>
+                        <tbody>
+                            for v in with_runs { project_row(view: v) }
+                        </tbody>
+                    </table>
+                )
+            </div>
+        }
+        if !without_runs.is_empty() {
+            <section class="h-section" id="no-runs">
+                <h2>"No runs yet" <span class="n">(without_runs.len())</span></h2>
+                <p class="h-lead">"A project moves up once hunt upload sends its first run."</p>
+                <ul class="h-names">
+                    for name in without_runs { <li><a href=(format!("/p/{name}/"))>(name)</a></li> }
+                </ul>
+            </section>
+        }
+    })
+}
+
+#[component]
+async fn project_row(cx: &Cx, view: ProjectView) -> Result<impl View> {
+    let run = view.latest;
+    let href = format!("/p/{}/", view.name);
+    let (mark, word, class) = result(run.status());
+    let (scenarios, tapes) = counts(&run);
+    let main: Vec<_> = view
+        .main
+        .iter()
+        .map(|r| {
+            let (mark, word, _) = result(r.status());
+            let title = format!("{word} · {} · {}", r.id, date(r.uploaded_at_ms));
+            (mark, title)
+        })
+        .collect();
+    Ok(view! {
+        <tr data-href=(href.clone())>
+            <td><a href=(href.clone())><b>(view.name.clone())</b></a></td>
+            <td>(raw(hunt_view::history(&main)))</td>
+            <td>(raw(hunt_view::cell(mark, word, None))) <a class=(class) href=(format!("{href}runs/{}", run.id))>(word)</a></td>
+            <td><span class="h-branch">(run.branch.clone())</span></td>
+            <td class="num">(scenarios)</td>
+            <td class="num">(tapes)</td>
+            <td class="mu">(date(run.uploaded_at_ms))</td>
+        </tr>
+    })
+}
+
 /* ---------- Runs ---------- */
+
+/// A run's result as its cell, its word and the word's class.
+fn result(status: Status) -> (Mark, &'static str, &'static str) {
+    match status {
+        Status::Passed => (Mark::Passed, "passed", "ok"),
+        Status::Failed => (Mark::NewFailure, "failed", "bad"),
+        Status::Unknown => (Mark::None, "no result", "mu"),
+    }
+}
+
+/// Passed of all, for a run's Scenarios and its Tapes.
+fn counts(run: &RunRecord) -> (String, String) {
+    let t = run.totals();
+    let scenarios = if run.has_messages {
+        format!("{}/{}", t.passed, t.scenarios)
+    } else {
+        "–".into()
+    };
+    let tapes = if t.tapes > 0 {
+        format!("{}/{}", t.tapes - t.tapes_failed, t.tapes)
+    } else {
+        "–".into()
+    };
+    (scenarios, tapes)
+}
 
 #[page("/p/{project}/")]
 pub async fn project_page(cx: &Cx) -> Result<impl View> {
@@ -345,21 +519,8 @@ pub async fn project_page(cx: &Cx) -> Result<impl View> {
 async fn run_row(cx: &Cx, project: String, run: Arc<RunRecord>) -> Result<impl View> {
     let t = run.totals();
     let href = format!("/p/{project}/runs/{}", run.id);
-    let (mark, word, class) = match run.status() {
-        Status::Passed => (Mark::Passed, "passed", "ok"),
-        Status::Failed => (Mark::NewFailure, "failed", "bad"),
-        Status::Unknown => (Mark::None, "no result", "mu"),
-    };
-    let scen = if run.has_messages {
-        format!("{}/{}", t.passed, t.scenarios)
-    } else {
-        "–".into()
-    };
-    let tapes = if t.tapes > 0 {
-        format!("{}/{}", t.tapes - t.tapes_failed, t.tapes)
-    } else {
-        "–".into()
-    };
+    let (mark, word, class) = result(run.status());
+    let (scen, tapes) = counts(&run);
     Ok(view! {
         <tr data-href=(href.clone())>
             <td>(raw(hunt_view::cell(mark, word, None))) <span class=(class)>(word)</span></td>

@@ -31,7 +31,7 @@ Put it behind TLS. Back up the data directory (media is only ever added; Scenari
 `https://hunt-server.slopkit.dev` runs `hunt serve` for SlopKit's own projects. It is `deploy/hunt-server/` in this repository, deployed with SlopKit Push from `main` when that directory changes: the released `hunt` binary named in its `Dockerfile` (bump `HUNT_VERSION` after a release), a 20 GiB volume at `/data`, and DejaVu Sans for the PNG Run Overview.
 
 - Projects are listed in `deploy/hunt-server/deploy.nix`, one per repository with a Hunt suite, named after the repository (`demos/api` is `demos-api`). A project missing from the list gets 401.
-- Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse a project at `https://hunt-server.slopkit.dev/p/<project>/?token=<viewer token>`.
+- Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse them all from `https://hunt-server.slopkit.dev/?token=<viewer token>`, or one at `/p/<project>/?token=<viewer token>`.
 
 ## Connect a product
 
@@ -60,9 +60,13 @@ hunt upload                      # newest run; or `hunt upload <run>`
 
 Videos are not part of the Baseline, so the service deletes them `--video-days` after they were uploaded. The run's page then says the video has expired. Old videos are removed when the project's next video arrives.
 
+## The projects page
+
+`GET /` lists the projects the reader's token opens, each with its latest run and main's last 12 results. Projects whose latest run on main failed come first, then the newest upload; projects without runs are named below. Open it with `?token=` once: the cookie it sets also opens every project on the list, so a token shared by several projects is given once. Without a valid token it answers 401 and names no project.
+
 ## Routes
 
-All under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or full), or `?token=` (which sets a cookie for browsing). Writes need the full token in the header.
+All but `/healthz` and [the projects page](#the-projects-page) are under `/p/<project>/`. Reads take `Authorization: Bearer <token>` (viewer or full), or `?token=` (which sets a cookie for browsing). Writes need the full token in the header.
 
 | Route | |
 |---|---|

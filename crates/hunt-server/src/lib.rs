@@ -1,6 +1,6 @@
 //! The Hunt hosted service. One binary, a data directory, no database.
-//! Routes (everything but `/healthz` is under `/p/{project}`), see
-//! `docs/hosted.md`:
+//! Routes (everything but `/healthz` and the list of projects at `/` is under
+//! `/p/{project}`), see `docs/hosted.md`:
 //!
 //! - `PUT|GET|HEAD /media/{sha256}`: content-addressed screenshots
 //! - `PUT|GET|HEAD /videos/{sha256}`: Scenario Videos, deleted after `--video-days`
@@ -233,6 +233,7 @@ pub fn router(state: Arc<AppState>, assets: AssetBundle) -> topcoat::router::Rou
         .with(state)
         .assets(assets)
         .layout(html::shell)
+        .page(html::projects_page)
         .page(html::project_page)
         .page(html::run_page)
         .page(html::tape_page)
@@ -287,7 +288,63 @@ enum Need {
     Write,
 }
 
-/// A bearer token, or for reads also the project cookie or `?token=`.
+impl Auth {
+    fn reads(&self, token: &str) -> bool {
+        ct_eq(token, &self.token) || self.viewer.as_deref().is_some_and(|v| ct_eq(token, v))
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+}
+
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| {
+            c.split(';')
+                .filter_map(|kv| kv.trim().split_once('='))
+                .find_map(|(k, v)| (k == name).then(|| v.to_string()))
+        })
+}
+
+/// The cookie the list of projects sets. It is sent to every project, so
+/// one token that opens several is given once.
+const TOKEN_COOKIE: &str = "hunt_token";
+
+/// The request's token and the names of the projects it opens, sorted. A
+/// `?token=` goes before the cookie, so a new token replaces an old one.
+fn open_projects(
+    s: &AppState,
+    headers: &HeaderMap,
+    q: &HashMap<String, String>,
+) -> Option<(String, Vec<String>)> {
+    [
+        bearer(headers),
+        q.get("token").cloned(),
+        cookie(headers, TOKEN_COOKIE),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|token| {
+        let mut names: Vec<String> = s
+            .projects
+            .iter()
+            .filter(|(_, auth)| auth.reads(&token))
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        (!names.is_empty()).then_some((token, names))
+    })
+}
+
+/// A bearer token, or for reads also a cookie (the project's, or the one from
+/// the list of projects) or `?token=`.
 fn authorize(
     s: &AppState,
     project: &str,
@@ -304,29 +361,14 @@ fn authorize(
     let Some(auth) = s.projects.get(project) else {
         return Err(denied());
     };
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t.trim().to_string());
-    let mut candidates = vec![bearer];
+    let mut candidates = vec![bearer(headers)];
     if need == Need::Read {
-        let cookie_name = format!("hunt_token_{project}=");
-        let cookie = headers
-            .get(header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|c| {
-                c.split(';')
-                    .map(str::trim)
-                    .find_map(|kv| kv.strip_prefix(cookie_name.as_str()).map(String::from))
-            });
-        candidates.push(cookie);
+        candidates.push(cookie(headers, &format!("{TOKEN_COOKIE}_{project}")));
+        candidates.push(cookie(headers, TOKEN_COOKIE));
         candidates.push(q.get("token").cloned());
     }
     for token in candidates.into_iter().flatten() {
-        if ct_eq(&token, &auth.token)
-            || (need == Need::Read && auth.viewer.as_deref().is_some_and(|v| ct_eq(&token, v)))
-        {
+        if ct_eq(&token, &auth.token) || (need == Need::Read && auth.reads(&token)) {
             return Ok(Some(token));
         }
     }
@@ -713,14 +755,18 @@ mod tests {
     }
 
     fn app() -> (Router, PathBuf) {
+        app_with(&["shop=writer-token"], &["shop=viewer-token"])
+    }
+
+    fn app_with(projects: &[&str], viewers: &[&str]) -> (Router, PathBuf) {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("hunt-server-test-{}-{n}", std::process::id()));
         let args = ServeArgs {
             listen: "127.0.0.1:0".parse().unwrap(),
             data: dir.clone(),
-            projects: vec!["shop=writer-token".into()],
-            viewers: vec!["shop=viewer-token".into()],
+            projects: projects.iter().map(|p| p.to_string()).collect(),
+            viewers: viewers.iter().map(|v| v.to_string()).collect(),
             projects_file: None,
             main_branch: "main".into(),
             video_days: 30,
@@ -1027,6 +1073,98 @@ mod tests {
         }
         let messages: String = lines.iter().map(|l| format!("{l}\n")).collect();
         serde_json::to_vec(&serde_json::json!({"run_id": id, "branch": branch, "commit": format!("{id}0000000"), "messages": messages, "screens": []})).unwrap()
+    }
+
+    async fn get_with_cookie(app: &Router, uri: &str, cookie: &str) -> (StatusCode, String) {
+        let req = Request::builder().uri(uri).header("cookie", cookie);
+        let resp = app.handle(req.body(Body::from(vec![])).unwrap()).await;
+        let (parts, body) = resp.into_parts();
+        let bytes = http_body_util::BodyExt::collect(body)
+            .await
+            .unwrap()
+            .to_bytes();
+        (parts.status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn the_projects_page_lists_what_the_token_opens() {
+        let (app, dir) = app_with(
+            &[
+                "docs=writer-token",
+                "shop=writer-token",
+                "till=writer-token",
+                "secret=another-writer",
+            ],
+            &[
+                "docs=viewer-token",
+                "shop=viewer-token",
+                "till=viewer-token",
+            ],
+        );
+        for (project, id, branch, status) in [
+            ("shop", "s1", "main", "FAILED"),
+            ("shop", "s2", "feat", "PASSED"),
+            ("docs", "d1", "main", "PASSED"),
+        ] {
+            let uri = format!("/p/{project}/runs/{id}");
+            let body = put_run_json(id, branch, &[("Checkout", status)]);
+            let (code, _) = call(&app, "PUT", &uri, Some("writer-token"), body).await;
+            assert_eq!(code, StatusCode::OK);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        for uri in ["/", "/?token=not-a-token"] {
+            let (code, body) = call(&app, "GET", uri, None, vec![]).await;
+            assert_eq!(code, StatusCode::UNAUTHORIZED);
+            assert!(!String::from_utf8_lossy(&body).contains("shop"));
+        }
+
+        let (code, headers, page) =
+            call_full(&app, "GET", "/?token=viewer-token", None, vec![]).await;
+        let page = String::from_utf8(page).unwrap();
+        assert_eq!(code, StatusCode::OK, "{page}");
+        let set = headers
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert!(
+            set.starts_with("hunt_token=viewer-token; Path=/;") && set.contains("HttpOnly"),
+            "{set}"
+        );
+        assert!(!page.contains("secret"), "only what the token opens");
+        // shop fails on main, so it leads although docs uploaded last; its
+        // latest run is the newest of any branch.
+        let at = |needle: &str| page.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        assert!(at("/p/shop/runs/s2") < at("/p/docs/runs/d1"));
+        assert!(!page.contains("/p/shop/runs/s1"));
+        assert!(at("/p/docs/runs/d1") < at("No runs yet"));
+        assert!(at("No runs yet") < at("href=\"/p/till/\""));
+
+        // The cookie opens the list and every project on it, for reading only.
+        let cookie = "hunt_token=viewer-token";
+        assert_eq!(get_with_cookie(&app, "/", cookie).await.0, StatusCode::OK);
+        let (code, page) = get_with_cookie(&app, "/p/shop/", cookie).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(page.contains(">Projects</a>"), "a way back to the list");
+        assert_eq!(
+            get_with_cookie(&app, "/p/secret/", cookie).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/p/shop/runs/s3")
+            .header("cookie", "hunt_token=writer-token");
+        let body = Body::from(put_run_json("s3", "main", &[]));
+        assert_eq!(
+            app.handle(req.body(body).unwrap()).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // A reader with only a project's own cookie has no list to go back to.
+        let (code, page) = get_with_cookie(&app, "/p/shop/", "hunt_token_shop=viewer-token").await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(!page.contains(">Projects</a>"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
