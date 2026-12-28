@@ -95,6 +95,9 @@ api "$url/p/shop/map" | grep -q "Experience Map" || fail "HTML map"
 api "$url/p/shop/map" | grep -q "signed-in" || fail "HTML map shows the Screen State"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$url/p/shop/map?token=$token")" = 200 ] || fail "?token= works for pages"
 ok "HTML map page"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/")" = 401 ] || fail "the projects page needs a token"
+api "$url/" | grep -q "/p/shop/runs/$run_a" || fail "the projects page links shop's latest run"
+ok "projects page"
 
 # Machine B: a fresh checkout. It has the committed .snap files, not the images.
 machine "$work/b" yes

@@ -106,7 +106,7 @@ details.h-row:target>summary{box-shadow:inset 3px 0 0 var(--h-acc)}
 .h-right{display:flex;gap:14px;align-items:center;justify-content:flex-end}
 .h-dur{font:12px var(--vk-font-mono);color:var(--h-mu);min-width:54px;text-align:right}
 .h-hist{display:inline-flex;gap:2px;align-items:center}
-.hcell{display:block;width:7px;height:14px;background:var(--h-none)}
+.hcell{display:block;width:7px;height:14px}
 .h-hist-empty{font-size:12px;color:var(--h-mu)}
 .h-body{padding:4px 14px 22px 42px;background:var(--h-panel-2);border-top:1px solid var(--h-line)}
 .h-body h3{font-size:13px;font-weight:600;color:var(--h-mu);margin:18px 0 8px}
@@ -160,6 +160,10 @@ details.out pre{margin-top:6px;padding:8px 10px;background:var(--h-panel-2);bord
 .diff .add{color:var(--h-ok)}.diff .del{color:var(--h-bad)}
 .checks div{display:flex;gap:6px;align-items:flex-start}
 td .cell{display:inline-block;vertical-align:-2px;margin-right:8px}
+
+/* Projects list */
+.h-projects{margin:22px 0 0}
+.h-names{display:flex;flex-wrap:wrap;gap:6px 20px;margin:0;padding:0;list-style:none}
 
 /* Runs list */
 .h-filters{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:18px 0 16px}
