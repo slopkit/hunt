@@ -255,6 +255,13 @@ pub fn build_upload(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunF
             dir.parent().unwrap_or(&dir).display()
         );
     }
+    read_run(config, run_id, meta)
+}
+
+/// The same for a run that may have left nothing but `meta.messages`: one
+/// without a browser has no Screens and so no directory.
+pub fn read_run(config: &Config, run_id: &str, meta: RunMeta) -> Result<RunFiles> {
+    let dir = config.root.join(&config.artifacts).join(run_id);
     let mut screens = Vec::new();
     let mut media = Vec::new();
     let screens_file = dir.join("screens.json");
@@ -342,9 +349,10 @@ fn git_info(root: &Path) -> (Option<String>, Option<String>) {
             .filter(|s| !s.is_empty() && s != "HEAD")
     };
     (
-        env(&["CI_COMMIT_REF_NAME", "GITHUB_REF_NAME"])
+        env(&["CI_COMMIT_REF_NAME", "GITHUB_REF_NAME", "PILE_BRANCH"])
             .or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"])),
-        env(&["CI_COMMIT_SHA", "GITHUB_SHA"]).or_else(|| git(&["rev-parse", "HEAD"])),
+        env(&["CI_COMMIT_SHA", "GITHUB_SHA", "PILE_COMMIT"])
+            .or_else(|| git(&["rev-parse", "HEAD"])),
     )
 }
 

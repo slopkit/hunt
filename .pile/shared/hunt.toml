@@ -1,0 +1,128 @@
+# Hunt as Pile Checks: what a change can affect in every Thread, the whole
+# suite on the default branch. See "Hunt in Pile" in docs/ci.md. On GitLab the
+# same is templates/hunt.yml.
+
+[input.hunt]
+about = "Path of Hunt's repository in this Organisation"
+default = "hunt"
+
+[input.hunt_version]
+about = "Hunt release to run. Without it, the `version` in [use]"
+default = ""
+
+[input.packages]
+about = "What the suite needs: packages, the fonts of its pages among them, or a shell of the repository's flake such as `.#ci`. A `hunt` in it is used instead of the release"
+default = ["nodejs_26", "chromium", "agent-browser", "ffmpeg", "dejavu_fonts"]
+
+[input.setup]
+about = "Command that installs the dependencies of the Steps, run in project_dir"
+default = ""
+
+[input.project_dir]
+about = "Directory with hunt.toml"
+default = "."
+
+[input.environment_url]
+about = "Address of the Reference Environment, for Steps as HUNT_ENVIRONMENT_URL. Shell variables are filled in"
+default = ""
+
+[input.thread_url]
+about = "Address that Threads are tested at, such as `$PILE_OUTPUT_PUSH_PREVIEW_URL` for the preview of [use.push]. Without it, environment_url"
+default = ""
+
+[input.environment_name]
+about = "Name of the Reference Environment, kept with its runs"
+default = ""
+
+[input.after]
+about = "Check that has to pass before a Thread is tested, such as `push/preview`"
+default = ""
+
+[input.workers]
+about = "Scenarios at the same time"
+default = "4"
+
+[input.smoke_tags]
+about = "Tag expression for the Scenarios that every Thread runs"
+default = "@smoke"
+
+[input.select_args]
+about = "Further arguments for `hunt select`"
+default = ""
+
+[input.run_args]
+about = "Further arguments for `hunt run`"
+default = ""
+
+[input.server_url]
+about = "Hosted Service, when hunt.toml has no [server]"
+default = ""
+
+[input.server_project]
+about = "The project's name there"
+default = ""
+
+[input.secrets]
+about = "Secrets of the profile `default` that the suite needs, such as HUNT_TOKEN for the Hosted Service. Code of every Thread can read them"
+default = []
+
+[input.one_at_a_time]
+about = "Runs with this name wait for each other, because they share an Environment"
+default = "hunt"
+
+[check.thread]
+needs = ["{{input.after}}"]
+when = ["thread"]
+shell = { nix = ["{{input.packages}}"] }
+secrets = ["{{input.secrets}}"]
+reads = ["{{input.hunt}}"]
+timeout = "1h"
+one_at_a_time = "{{input.one_at_a_time}}"
+artifacts = ["hunt-page/**"]
+run = '''
+hunt="$(mktemp -d)/hunt"
+git clone --quiet "$PILE_URL/$PILE_ORG/{{input.hunt}}.git" "$hunt"
+git -C "$hunt" -c advice.detachedHead=false checkout --quiet "{{use.version}}"
+HUNT_ENVIRONMENT_URL="{{input.thread_url}}"
+export HUNT_ENVIRONMENT_URL="${HUNT_ENVIRONMENT_URL:-{{input.environment_url}}}"
+bash "$hunt/templates/pile.sh" thread
+'''
+
+[check.thread.env]
+HUNT_CI_VERSION = "{{input.hunt_version}}"
+HUNT_CI_USED = "{{use.version}}"
+HUNT_CI_SETUP = "{{input.setup}}"
+HUNT_CI_PROJECT_DIR = "{{input.project_dir}}"
+HUNT_CI_WORKERS = "{{input.workers}}"
+HUNT_CI_SMOKE_TAGS = "{{input.smoke_tags}}"
+HUNT_CI_SELECT_ARGS = "{{input.select_args}}"
+HUNT_CI_RUN_ARGS = "{{input.run_args}}"
+HUNT_CI_SERVER_URL = "{{input.server_url}}"
+HUNT_CI_SERVER_PROJECT = "{{input.server_project}}"
+
+[check.main]
+when = ["main", "schedule"]
+shell = { nix = ["{{input.packages}}"] }
+secrets = ["{{input.secrets}}"]
+reads = ["{{input.hunt}}"]
+timeout = "1h"
+one_at_a_time = "{{input.one_at_a_time}}"
+artifacts = ["hunt-page/**"]
+run = '''
+hunt="$(mktemp -d)/hunt"
+git clone --quiet "$PILE_URL/$PILE_ORG/{{input.hunt}}.git" "$hunt"
+git -C "$hunt" -c advice.detachedHead=false checkout --quiet "{{use.version}}"
+export HUNT_ENVIRONMENT_URL="{{input.environment_url}}"
+bash "$hunt/templates/pile.sh" main
+'''
+
+[check.main.env]
+HUNT_CI_VERSION = "{{input.hunt_version}}"
+HUNT_CI_USED = "{{use.version}}"
+HUNT_CI_SETUP = "{{input.setup}}"
+HUNT_CI_PROJECT_DIR = "{{input.project_dir}}"
+HUNT_CI_WORKERS = "{{input.workers}}"
+HUNT_CI_RUN_ARGS = "{{input.run_args}}"
+HUNT_CI_SERVER_URL = "{{input.server_url}}"
+HUNT_CI_SERVER_PROJECT = "{{input.server_project}}"
+HUNT_CI_ENVIRONMENT = "{{input.environment_name}}"

@@ -6,6 +6,7 @@ use std::time::Duration;
 use std::collections::BTreeMap;
 use std::io::Write;
 
+mod page_cmd;
 mod select_cmd;
 mod tape_cmd;
 use anyhow::{Context, Result, bail};
@@ -110,10 +111,10 @@ enum Command {
     Upload {
         /// The run id (a directory in the artifacts directory). Default: the newest run.
         run: Option<String>,
-        /// Branch the run belongs to (default: CI_COMMIT_REF_NAME, else git).
+        /// Branch the run belongs to (default: CI_COMMIT_REF_NAME, GITHUB_REF_NAME or PILE_BRANCH, else git).
         #[arg(long)]
         branch: Option<String>,
-        /// Commit the run belongs to (default: CI_COMMIT_SHA, else git).
+        /// Commit the run belongs to (default: CI_COMMIT_SHA, GITHUB_SHA or PILE_COMMIT, else git).
         #[arg(long)]
         commit: Option<String>,
         /// Name of the Environment the run was against.
@@ -129,6 +130,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Write a run as one page, with a picture of each failed Scenario beside it: for a
+    /// Thread in Pile, or anywhere else that keeps files. See docs/ci.md.
+    Page(page_cmd::Args),
     /// Choose the Scenarios a code change can affect, for `hunt run --scenarios-from`. See docs/ci.md.
     Select(select_cmd::Args),
     /// Show or change anonymous usage telemetry. See the README's Telemetry section.
@@ -219,6 +223,7 @@ const KNOWN_PATHS: &[&str] = &[
     "explore",
     "serve",
     "upload",
+    "page",
     "select",
     "tape",
     "tape run",
@@ -460,6 +465,10 @@ async fn run(cli: Cli) -> Result<i32> {
                 eprintln!("hunt: saved the Steps as a Scenario in {}", path.display());
             }
             Ok(if ok { 0 } else { 1 })
+        }
+        Command::Page(args) => {
+            page_cmd::run(&config, args)?;
+            Ok(0)
         }
         Command::Select(args) => {
             select_cmd::run(config, args).await?;

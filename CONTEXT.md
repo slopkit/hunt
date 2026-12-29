@@ -154,6 +154,10 @@ _Avoid_: recording (a Recording is of a Tape), screencast
 A single shareable image that sums up one run: a cell per Scenario and Tape, its numbers, its New Failures before its Known Failures, plus small before-and-after thumbnails of the Snapshots that changed. People and agents paste it into merge request descriptions or comments.
 _Avoid_: report, summary card, badge
 
+**Run Page**:
+One HTML file with a run's outcome in its name: the Steps, errors and Screens of what failed, and what passed. It needs no server and loads nothing, so it can be kept beside other files, such as the Artifacts of a Pile Thread.
+_Avoid_: report, summary
+
 **New Failure**:
 A Scenario or Tape that failed in a run while the latest earlier run on the main branch that ran it passed it (or no main run ran it). The branch probably caused it.
 _Avoid_: regression, new bug

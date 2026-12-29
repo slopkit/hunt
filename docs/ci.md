@@ -1,4 +1,6 @@
-# Hunt in GitLab CI
+# Hunt in CI
+
+For GitLab, and for [Pile](#hunt-in-pile).
 
 `templates/hunt.yml` is a GitLab CI/CD catalog component. It gives a product four jobs and a command, `hunt select`, that decides which Scenarios a merge request needs. Decisions: [the selection ADR](adr/2026-12-03-agent-selection-fallbacks-adr.md). Check it end to end with `scripts/test-ci.sh`.
 
@@ -87,7 +89,7 @@ The index says which files and functions each Scenario touched. Sources, first f
 
 1. `--index FILE`;
 2. `.hunt/index.json` in the project directory (the Mapping Run job writes it as an artifact, and the merge request job downloads the default branch's copy through the jobs API, with `CI_JOB_TOKEN`);
-3. the Hosted Service: the newest run on `--index-branch` (default `main`) whose `map.json` can be read as an index.
+3. the Hosted Service: the newest run on `--index-branch` (default `main`, in Pile the default branch) whose `map.json` can be read as an index.
 
 Two formats are read. A Mapping Run's `map.json` is used as it is: one entry per Scenario, folding its Steps' coverage, with the function line ranges. Or a hand-made `index.json`:
 
@@ -131,6 +133,45 @@ The command runs through `sh -c` with this JSON on stdin and prints `{"add": [id
 ```
 
 Unknown ids are ignored, `always` Scenarios cannot be removed, and a failing command or bad output keeps the deterministic selection. A full-suite decision is final: the hook is not consulted for it to shrink.
+
+## Hunt in Pile
+
+`.pile/shared/hunt.toml` is the same for a repository in Pile, as two Checks. `scripts/test-pile.sh` runs their script against a local Hosted Service.
+
+| Check | Runs | Does |
+|---|---|---|
+| `hunt/thread` | in every Thread | `hunt select` from what the Thread changed, `hunt run --ci` on the Selection plus `@smoke`, upload when there is a Hosted Service |
+| `hunt/main` | on the default branch and on schedules | the full suite, then upload |
+
+```toml
+# .pile/checks.toml
+[use.hunt]
+from = "hunt"                 # this repository in your Organisation
+version = "X.Y.Z"             # a release of Hunt
+file = "hunt"
+
+[use.hunt.with]
+setup = "npm ci"
+environment_url = "https://staging.example.com"
+environment_name = "staging"
+server_url = "https://hunt.example.com"    # or [server] in hunt.toml
+server_project = "shop"
+secrets = ["HUNT_TOKEN"]                   # in secretspec.toml too
+```
+
+To test each Thread on its own preview, make one first and name it: `after = "push/preview"`, `thread_url = "$PILE_OUTPUT_PUSH_PREVIEW_URL"` with the shared Check of Push.
+
+**What the Thread shows.** Each run leaves a [Run Page](../CONTEXT.md) as an Artifact, also when it fails: `hunt-12-passed.html`, or `hunt-1-of-12-failed.html` with the Steps, the error and the Screens of every failed Scenario, and the last Screen of each as a picture beside it (10 at most). The page links to the run at the Hosted Service, which has the videos; they are kept [nowhere else](adr/2026-12-22-scenario-videos-server-only-adr.md). `hunt page` writes the same page from any run. A `mask` hides in it what it hides in the screenshots.
+
+**What to know**
+
+- The inputs and their defaults are at the top of [the file](../.pile/shared/hunt.toml).
+- The binary is the file package `hunt` of your Organisation, `hunt-linux-amd64`, at the version in `[use]` or `hunt_version`. Or put a `hunt` from Nix into `packages`.
+- `packages` gives Node.js, Chromium, agent-browser, ffmpeg and a font. A container has no fonts of its own, and Chromium stops at the first text it cannot draw. Add fonts for other scripts, such as `noto-fonts-cjk-sans`, or their text is missing on the screenshots.
+- Screenshots depend on the fonts, so write the Baseline with the fonts that the Checks have.
+- Every Thread can read a secret that it uses. Give `HUNT_TOKEN` rights for this one project only.
+- Runs wait for each other, as `one_at_a_time` says, because they share an Environment.
+- There is no Check for a Mapping Run yet. An index that a run on the default branch uploaded is used.
 
 ## Not covered
 

@@ -52,7 +52,7 @@ hunt run                         # artifacts go to .hunt/runs/<run>
 hunt upload                      # newest run; or `hunt upload <run>`
 ```
 
-`hunt upload` sends the run's Cucumber Messages, `screens.json` and screenshots, and `map.json` when a Mapping Run wrote one (`--map FILE` names another). Branch and commit come from `CI_COMMIT_REF_NAME` / `CI_COMMIT_SHA` (or the GitHub equivalents), else from git; `--branch`, `--commit` and `--environment` override. It prints the run's URL, the Run Overview URL and a Markdown image to paste into the MR.
+`hunt upload` sends the run's Cucumber Messages, `screens.json` and screenshots, and `map.json` when a Mapping Run wrote one (`--map FILE` names another). Branch and commit come from `CI_COMMIT_REF_NAME` / `CI_COMMIT_SHA` (or the GitHub or Pile equivalents), else from git; `--branch`, `--commit` and `--environment` override. It prints the run's URL, the Run Overview URL and a Markdown image to paste into the MR.
 
 ## Scenario Videos
 

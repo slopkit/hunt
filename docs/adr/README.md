@@ -19,5 +19,6 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-22](./2026-12-22-scenario-videos-server-only-adr.md) | Scenario Videos are kept on the hosted service only, and expire |
 | [2026-12-22](./2026-12-22-playwright-adapter-adr.md) | Playwright is the second Browser Adapter, run from the project's own install |
 | [2026-12-22](./2026-12-22-browser-clock-adr.md) | Clock Shifts move the browser's pages by replacing `Date` |
+| [2026-12-29](./2026-12-29-run-page-in-pile-adr.md) | In Pile a run leaves a Run Page as an Artifact and says nothing in the Thread |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.
