@@ -24,7 +24,7 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     index: Option<PathBuf>,
     /// Branch whose newest indexed run supplies the index from the hosted service.
-    #[arg(long, default_value = "main")]
+    #[arg(long, env = "PILE_DEFAULT_BRANCH", default_value = "main")]
     index_branch: String,
     /// Scenarios that always run, as a tag expression.
     #[arg(long, default_value = "@smoke")]
