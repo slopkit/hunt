@@ -126,7 +126,11 @@ impl StepHost {
                         let Some(id) = id.as_u64() else { continue };
                         if let Some(tx) = reader_pending.lock().await.remove(&id) {
                             let _ = tx.send(match msg.error {
-                                Some(e) => Err(anyhow!("Step Host error {}: {}", e.code, e.message)),
+                                // What a hook threw. Its own words say it best.
+                                Some(e) if e.code == RpcError::INTERNAL => Err(anyhow!(e.message)),
+                                Some(e) => {
+                                    Err(anyhow!("Step Host error {}: {}", e.code, e.message))
+                                }
                                 None => Ok(msg.result.unwrap_or(Value::Null)),
                             });
                         }
@@ -152,10 +156,7 @@ impl StepHost {
             },
         };
 
-        let files: Vec<String> = step_files
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
+        let files: Vec<String> = step_files.iter().map(|p| p.display().to_string()).collect();
         let init = host
             .request(
                 "initialize",

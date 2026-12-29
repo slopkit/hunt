@@ -18,6 +18,8 @@ Steps are the same on both. Decisions: [the browser API ADR](adr/2026-12-01-hunt
 | `press(key)`, `eval(js)`, `snapshot()` | `press`, `eval`, `snapshot` |
 | `screenshot({name, full})` | `screenshot <artifacts>/<run>/<scenario>/<name>.png` |
 | `vitals()`, `a11y()` | `vitals --json`, `a11y --json` |
+| `emulate({ viewport, scale, colorScheme })` | `set viewport`, `set media` |
+| `playwright()` | `get cdp-url`, then Playwright connects itself |
 
 Targets: a CSS string, or `{ role, name? }`, `{ label }`, `{ text }`, `{ placeholder }`, `{ testid }`, `{ css }`.
 
@@ -27,6 +29,34 @@ Targets: a CSS string, or `{ role, name? }`, `{ label }`, `{ text }`, `{ placeho
 - `vitals()` with agent-browser reloads the page to measure it. Playwright reads what the current page has recorded. LCP, CLS and INP exist only in Chromium.
 - `a11y()` with Playwright needs `axe-core` in the project (`npm install -D axe-core`).
 - With Playwright an action waits up to 15 s for its element.
+- `emulate({ scale })` and `playwright()` need agent-browser.
+
+## Window and color scheme
+
+```ts
+await ctx.browser.emulate({ viewport: { width: 390, height: 844 }, scale: 2, colorScheme: "dark" });
+```
+
+It holds for the rest of the Scenario, for the open page and later ones. What you leave out stays as it is. It does not pretend a touch screen.
+
+## Reaching the engine
+
+For what the browser API cannot do, a Step takes the [Playwright](https://playwright.dev) `Page` of the tab that the API acts on:
+
+```ts
+import type { Page } from "playwright-core";
+
+const page = await ctx.browser.playwright<Page>();
+await page.route("**/api/machines", (r) => r.fulfill({ status: 500 }));
+await page.frameLocator("iframe").getByRole("button", { name: "Approve" }).click();
+```
+
+It is a second connection to the same Chrome, so `ctx.browser`, `ctx.screen` and Scenario Videos show what it does, and its requests carry the Step's trace. Playwright's locators see into open shadow roots, which agent-browser's selectors do not.
+
+- The project brings `playwright-core` (`npm install -D playwright-core`). It downloads no browser.
+- The Step Host has to be Node.js.
+- Hunt ends the connection after the Scenario's `After` hooks. Do not close the page's context or browser yourself.
+- Such Steps work with the agent-browser Adapter only. Decision: [the ADR](adr/2026-12-29-playwright-attaches-adr.md).
 
 ## Sessions and trace context
 
@@ -60,4 +90,4 @@ When `hunt.toml` has a `[server]` and its token is set, `hunt run` records a vid
 - Videos are H.264 MP4 at 15 frames per second. Recording does not change the screenshots.
 - A video shows what the page showed, including values that `mask` hides in a Screen's screenshot. Turn it off with `video = false` under `[browser]` if that is not acceptable.
 
-Screenshots go to `artifacts` (default `.hunt/runs`) under the run id and the Scenario.
+Screenshots go to `artifacts` (default `.hunt/runs`) under the run id and the Scenario. When a Step or an `After` hook fails while the browser is open, the page as it was then is kept there as `failed.png`, and the output names the file. No `mask` applies to that picture.

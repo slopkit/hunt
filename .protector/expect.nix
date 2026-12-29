@@ -15,14 +15,12 @@
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/tests/scaffold.rs"; digest = "05d4c99074ead39ce98b37f4daee144cbaf9e7126bdfa3526020973261b018d5"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/config.rs"; digest = "e90777d8c5d50e82876e0eec4682584a15000b7645843cc1d0542b18785c859e"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/explore.rs"; digest = "e6844d1475b8b5750626f5cc8941154a096b7090499af482d9ec3536d1f7216a"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/host.rs"; digest = "f75c6456e4f3df63997bf5e2e2715fb763b0b63f864180fc7023f6f11f7bcdd6"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/mapping.rs"; digest = "6e46c0e5f18016f109cb43f968a5f7ad691030c705cf8c32e3c76f740eae41ff"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/messages.rs"; digest = "3b5f78b0810922139d51689bb053a1812ac1ceb8929c3a8e8442f468dbc082e6"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/runner.rs"; digest = "d72abd5488f01a4e6a0d2a57fc06f284bd17f2320b5d58b36ca421a0b32a81fb"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/select.rs"; digest = "7c22ae1e39508c0742af8986a8a49238bb3fceec351fc51cf814c581c79f3831"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/services.rs"; digest = "a03179c128f64bbebb3ad7bd7eea76f86a2b239371b422ebb51d74fe6aad75af"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/snapshots.rs"; digest = "087c31cd1540b2f04c06cfeebf3668d133d377c66af281e1e21aa47bb9ead4a5"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/suite.rs"; digest = "1f25d9bc2af6559e7be6a5d40e88020443a790ea30442ff5a53e73961d4df38c"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/trace.rs"; digest = "5e8aeb8b5197e42fd3ac87eaa2ad376b676e9a9caf594fcfd9bd6e895592034f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/tests/datasource_pg.rs"; digest = "01341a5c01d377abe134e0c8e735c9ec56e2764eacdc4cb636dfe4918eeaaec2"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-remote/src/client.rs"; digest = "b43847633964319711de0c6fdd5f51f89f7df98eaf3e3c5fee0cc3dfcc95ff05"; }

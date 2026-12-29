@@ -190,6 +190,9 @@ pub async fn run_scenario(
             },
         };
         blocked = outcome.status != StepStatus::Passed;
+        if outcome.status == StepStatus::Failed {
+            services.failed(&scenario.id).await;
+        }
         steps.push(outcome);
     }
 
@@ -201,7 +204,10 @@ pub async fn run_scenario(
         )
         .await;
     if let Err(e) = end {
-        eprintln!("hunt: scenario.end failed for {}: {e}", scenario.id);
+        if !blocked {
+            services.failed(&scenario.id).await;
+        }
+        fail_last(&mut steps, &scenario.id, &e.to_string());
     }
     services.scenario_ended(&scenario.id).await;
 
@@ -214,6 +220,21 @@ pub async fn run_scenario(
         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
         worker: 0,
     })
+}
+
+/// An `After` hook that fails, fails its Scenario. Reports know Steps only, so
+/// the last Step carries it, unless the Scenario failed already.
+fn fail_last(steps: &mut [StepOutcome], scenario: &str, why: &str) {
+    match steps.last_mut() {
+        Some(last) if last.status == StepStatus::Passed => {
+            last.status = StepStatus::Failed;
+            last.error = Some(StepError {
+                message: format!("After hook: {why}"),
+                stack: None,
+            });
+        }
+        _ => eprintln!("hunt: an After hook failed for {scenario}: {why}"),
+    }
 }
 
 enum Gate {

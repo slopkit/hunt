@@ -1,0 +1,9 @@
+{
+  "name": "hunt-example-engine",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@slopkit/hunt": "file:../../packages/hunt",
+    "playwright-core": "^1.66.1"
+  }
+}
