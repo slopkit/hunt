@@ -47,12 +47,13 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
   await ctx.browser.waitFor({ css: `body[data-screen="${screen}"]` });
   await ctx.screen(screen, undefined, { mask: ["time", ".email"] });
 });
-// ctx.screen(name, state?, { mask?: string[], full?: boolean })
+// ctx.screen(name, state?, { mask?: string[], full?: boolean, compare?: boolean })
 ```
 
 `ctx.screen` declares that the Scenario reached a Screen (and Screen State). Hunt records it in `<artifacts>/<run>/screens.json` (the Experience Map's input) and, when the Scenario has a browser open, takes the Screen's screenshot as a Snapshot, `<Scenario> › screen <name> · <state>`.
 
-- `mask` replaces the text of matching elements with a fixed placeholder on a grey box, so values that change every run (emails, dates, ids) change neither the pixels nor the layout.
+- `mask` replaces the text of matching elements with a fixed placeholder on a grey box, so values that change every run (emails, dates, ids) change neither the pixels nor the layout. Its selectors also match inside open shadow roots, each within one root.
+- `compare: false` is for a Screen that is different in every run, for example one full of times. Its screenshot is kept with the run and shown on the Experience Map, but it is no Snapshot, so nobody notices when it changes. Prefer `mask` where a few places change.
 - The `.snap` file stores `image sha256:<hex>`. The image goes to the media store, `[snapshots] media` in `hunt.toml` (default `.hunt/media`, a local cache of the [hosted service](hosted.md)'s media).
 - The same hash matches. A different hash is compared pixel by pixel with the Baseline image (by the Browser Adapter) and matches when at most `[snapshots] tolerance_percent` of pixels differ (default `0`). A failure names the percentage and a diff image.
 - When the Baseline image is not in the media store (another machine without a `[server]`, see [hosted.md](hosted.md)), a differing screenshot is reported as **unverified** and **fails** the Step, since nobody can tell what changed. Set `[server]`, copy the image into the media store, or accept the new screenshot with `-u`. An unchanged screenshot needs no image: its hash matches.

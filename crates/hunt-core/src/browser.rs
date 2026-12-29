@@ -162,6 +162,57 @@ impl Target {
     }
 }
 
+/// `browser.emulate`: what a Scenario's pages are shown on.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Emulation {
+    #[serde(default)]
+    viewport: Option<Viewport>,
+    /// Device pixels per CSS pixel. Only with a viewport.
+    #[serde(default)]
+    scale: Option<f64>,
+    #[serde(default)]
+    color_scheme: Option<ColorScheme>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct Viewport {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ColorScheme {
+    Light,
+    Dark,
+}
+
+impl Emulation {
+    /// The agent-browser commands that bring it about.
+    fn commands(&self) -> Result<Vec<Vec<String>>, RpcError> {
+        let mut out = Vec::new();
+        match (self.viewport, self.scale) {
+            (Some(v), scale) => {
+                let mut args = vec!["set".into(), "viewport".into()];
+                args.extend([v.width.to_string(), v.height.to_string()]);
+                args.extend(scale.map(|s| s.to_string()));
+                out.push(args);
+            }
+            (None, Some(_)) => return Err(failure("scale needs a viewport".into())),
+            (None, None) => {}
+        }
+        if let Some(scheme) = self.color_scheme {
+            let scheme = match scheme {
+                ColorScheme::Light => "light",
+                ColorScheme::Dark => "dark",
+            };
+            out.push(vec!["set".into(), "media".into(), scheme.into()]);
+        }
+        Ok(out)
+    }
+}
+
 struct Session {
     name: String,
     opened: bool,
@@ -460,6 +511,34 @@ impl Browser {
             .is_some_and(|s| s.opened)
     }
 
+    /// Where a Step finds the engine itself: the browser's DevTools address and
+    /// the tab that the Scenario's other browser calls act on.
+    async fn engine(&self, session: &str) -> Result<Value, RpcError> {
+        if self.playwright.is_some() {
+            return Err(failure(
+                "ctx.browser.playwright() needs [browser] adapter = \"agent-browser\": \
+                 the Playwright Adapter's pages live in a process of their own"
+                    .into(),
+            ));
+        }
+        let data = self
+            .exec(session, &["get".into(), "cdp-url".into()])
+            .await?;
+        let url = data
+            .get("cdpUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| failure("agent-browser gave no DevTools URL".into()))?
+            .to_string();
+        let data = self.exec(session, &["tab".into(), "list".into()]).await?;
+        let target = data
+            .get("tabs")
+            .and_then(Value::as_array)
+            .and_then(|tabs| tabs.iter().find(|t| t["active"] == true))
+            .and_then(|t| t["targetId"].as_str())
+            .ok_or_else(|| failure("agent-browser has no active tab".into()))?;
+        Ok(json!({ "cdpUrl": url, "targetId": target }))
+    }
+
     /// Replaces the text of `mask` selectors with a fixed placeholder on a
     /// grey box (or restores it), so values that change every run (emails,
     /// dates) change neither the pixels nor the layout of the screenshot.
@@ -468,9 +547,13 @@ impl Browser {
             return Ok(());
         }
         let selector = serde_json::to_string(&mask.join(", ")).unwrap_or_default();
+        // Web components keep their content in shadow roots, which a selector
+        // does not see from outside.
+        let all = "const all = (root, css) => [...root.querySelectorAll(css), \
+             ...[...root.querySelectorAll('*')].flatMap((e) => e.shadowRoot ? all(e.shadowRoot, css) : [])];";
         let js = if on {
             format!(
-                "(() => {{ for (const e of document.querySelectorAll({selector})) {{ \
+                "(() => {{ {all} for (const e of all(document, {selector})) {{ \
                  if (e.hasAttribute('data-hunt-mask')) continue; \
                  e.setAttribute('data-hunt-mask', e.textContent); \
                  e.setAttribute('data-hunt-mask-style', e.getAttribute('style') ?? ''); \
@@ -478,12 +561,13 @@ impl Browser {
                  e.style.background = '#808080'; e.style.color = '#808080'; }} return true; }})()"
             )
         } else {
-            "(() => { for (const e of document.querySelectorAll('[data-hunt-mask]')) { \
-             e.textContent = e.getAttribute('data-hunt-mask'); \
-             const st = e.getAttribute('data-hunt-mask-style'); \
-             if (st) e.setAttribute('style', st); else e.removeAttribute('style'); \
-             e.removeAttribute('data-hunt-mask'); e.removeAttribute('data-hunt-mask-style'); } return true; })()"
-                .to_string()
+            format!(
+                "(() => {{ {all} for (const e of all(document, '[data-hunt-mask]')) {{ \
+                 e.textContent = e.getAttribute('data-hunt-mask'); \
+                 const st = e.getAttribute('data-hunt-mask-style'); \
+                 if (st) e.setAttribute('style', st); else e.removeAttribute('style'); \
+                 e.removeAttribute('data-hunt-mask'); e.removeAttribute('data-hunt-mask-style'); }} return true; }})()"
+            )
         };
         self.exec(session, &["eval".into(), js]).await.map(|_| ())
     }
@@ -577,6 +661,15 @@ impl Browser {
         };
 
         match method {
+            "browser.emulate" => {
+                let emulation: Emulation = serde_json::from_value(params)
+                    .map_err(|e| failure(format!("bad emulation: {e}")))?;
+                for args in emulation.commands()? {
+                    self.exec(&session, &args).await?;
+                }
+                Ok(Value::Null)
+            }
+            "browser.engine" => self.engine(&session).await,
             "browser.open" => {
                 let url = str_param("url")?;
                 self.exec(&session, &["open".into(), url]).await
@@ -720,6 +813,17 @@ mod tests {
         );
         let t: Target = serde_json::from_value(json!("button.primary")).unwrap();
         assert_eq!(t.args("click", None), ["click", "button.primary"]);
+    }
+
+    #[test]
+    fn emulation_becomes_agent_browser_settings() {
+        let of = |v| serde_json::from_value::<Emulation>(v).unwrap().commands();
+        assert_eq!(
+            of(json!({ "viewport": { "width": 390, "height": 844 }, "scale": 2, "colorScheme": "dark" })).unwrap(),
+            [vec!["set", "viewport", "390", "844", "2"], vec!["set", "media", "dark"]]
+        );
+        assert!(of(json!({})).unwrap().is_empty());
+        assert!(of(json!({ "scale": 2 })).is_err());
     }
 
     #[test]

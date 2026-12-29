@@ -16,6 +16,10 @@ Output is one block per Scenario, printed in Scenario order whichever worker fin
 
 Two Scenarios whose Snapshot names collide are refused as before. A Step that keeps state outside Hunt (a shared database row, a fixed port) is the product's to make parallel-safe: tag it `@controlled` if it cannot be.
 
+## Hooks
+
+`Before` hooks run before a Scenario's first Step, `After` hooks after its last one, also when a Step failed. An `After` hook that throws fails the Scenario: the last Step is reported as failed with `After hook:` and what the hook said. When a Step had failed already, that failure stays and the hook's is printed to stderr. So an `After` hook can hold what is true of every Scenario, such as "no page wrote an error to the console".
+
 ## Cucumber Messages
 
 ```console

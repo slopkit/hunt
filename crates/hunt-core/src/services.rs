@@ -62,6 +62,13 @@ struct ScreenParams {
     mask: Vec<String>,
     #[serde(default)]
     full: bool,
+    /// `false` keeps the screenshot without making it a Snapshot.
+    #[serde(default = "yes")]
+    compare: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn failure(message: String) -> RpcError {
@@ -219,6 +226,20 @@ impl HuntServices {
         if !self.browser.is_open(&p.scenario_id).await {
             self.snapshots.record_screen(record);
             return Ok(json!({ "screen": label, "outcome": null }));
+        }
+        if !p.compare {
+            let slug = slug_str(&format!("screen {label}"));
+            let path = (1..)
+                .map(|n| if n == 1 { format!("{slug}.png") } else { format!("{slug}-{n}.png") })
+                .map(|file| self.browser.screen_path(&p.scenario_id, &file))
+                .find(|path| !path.exists())
+                .expect("some number is free");
+            self.browser
+                .capture_screen(&p.scenario_id, &path, &p.mask, p.full, None)
+                .await?;
+            record.screenshot = Some(path.clone());
+            self.snapshots.record_screen(record);
+            return Ok(json!({ "screen": label, "outcome": null, "screenshot": path }));
         }
 
         let slot = self

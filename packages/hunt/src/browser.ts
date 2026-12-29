@@ -5,6 +5,8 @@
  * `traceparent` and `baggage`.
  */
 
+import type { Engine } from "./engine.ts";
+
 /** How a Step points at an element. A plain string is a CSS selector. */
 export type Target =
   | string
@@ -14,6 +16,15 @@ export type Target =
   | { placeholder: string }
   | { testid: string }
   | { css: string };
+
+/** What a Scenario's pages are shown on. What is left out stays as it is. */
+export interface Emulation {
+  viewport?: { width: number; height: number };
+  /** Device pixels per CSS pixel. Needs a viewport, and agent-browser. */
+  scale?: number;
+  /** What `prefers-color-scheme` says. */
+  colorScheme?: "light" | "dark";
+}
 
 export interface Browser {
   open(url: string): Promise<void>;
@@ -31,6 +42,16 @@ export interface Browser {
   snapshot(options?: { interactive?: boolean }): Promise<unknown>;
   /** Saves a screenshot under the run's artifacts and returns its path. */
   screenshot(options?: { name?: string; full?: boolean }): Promise<string>;
+  /** Sets the window's size and the color scheme for the rest of the Scenario. */
+  emulate(options: Emulation): Promise<void>;
+  /**
+   * The engine itself: the Playwright `Page` of the tab that the other calls
+   * act on, for what they cannot do (frames, routes, dialogs, `console`
+   * events). Name the type: `ctx.browser.playwright<Page>()`. It needs
+   * `playwright-core` in the project, Node.js, and the agent-browser Adapter
+   * with Chrome. Hunt closes the connection when the Scenario ends.
+   */
+  playwright<Page = unknown>(): Promise<Page>;
   /** Core Web Vitals (LCP, CLS, TTFB, FCP, INP) of the current page. */
   vitals(): Promise<unknown>;
   /** axe-core accessibility audit of the current page. */
@@ -39,8 +60,13 @@ export interface Browser {
 
 type Call = <T>(method: string, params?: unknown) => Promise<T>;
 
-export function makeBrowser(call: Call): Browser {
+export function makeBrowser(call: Call, engine: Engine): Browser {
   return {
+    async emulate(options) {
+      await call("browser.emulate", options);
+      await engine.emulated(options);
+    },
+    playwright: <Page>() => engine.page() as Promise<Page>,
     async open(url) {
       await call("browser.open", { url });
     },

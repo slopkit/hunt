@@ -98,10 +98,15 @@ export function diffLines(expected: string, actual: string): string {
 export type SnapshotOutcome = "matched" | "written" | "updated" | "mismatch" | "unrecorded" | "unverified";
 
 export interface ScreenOptions {
-  /** CSS selectors hidden behind grey boxes in the screenshot (changing data). */
+  /** CSS selectors hidden behind grey boxes in the screenshot (changing data), also in open shadow roots. */
   mask?: string[];
   /** Whole page instead of the viewport. */
   full?: boolean;
+  /**
+   * `false` for a Screen whose content is different in every run: its
+   * screenshot is kept with the run, but is no Snapshot. Default `true`.
+   */
+  compare?: boolean;
 }
 
 export interface ScreenResult {
