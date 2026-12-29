@@ -353,10 +353,12 @@ lines.on("line", (line) => {
     },
     (e) => {
       if (id != null) {
+        // Errors of Node have a code too, such as "ERR_ASSERTION", which the core cannot read.
+        const code: unknown = e?.code;
         send({
           jsonrpc: "2.0",
           id,
-          error: { code: (e as any)?.code ?? -32603, message: errorOf(e).message },
+          error: { code: Number.isInteger(code) ? (code as number) : -32603, message: errorOf(e).message },
         });
       }
     },

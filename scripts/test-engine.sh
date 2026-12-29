@@ -24,4 +24,6 @@ expect 0 "3 passed" "$hunt" -C examples/engine run --ci -t "not @broken"
 echo "ok: Playwright in Hunt's tab, emulation, Screens without a Snapshot, masks in shadow roots"
 
 expect 1 "After hook: the hook found something" "$hunt" -C examples/engine run -t @broken
-echo "ok: a failing After hook fails its Scenario"
+picture=$(sed -n 's/.*the page when it failed: //p' <<<"$out")
+[ -s "$picture" ] || { echo "$out"; echo "FAIL: no picture of the page"; exit 1; }
+echo "ok: a failing After hook fails its Scenario, and the page is kept"

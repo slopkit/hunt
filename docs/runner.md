@@ -4,6 +4,8 @@
 $ hunt run                        # one Step Host, Scenarios one after another
 $ hunt run --workers 4            # four Step Hosts (or `workers = 4` in hunt.toml)
 $ hunt run -t "@smoke and not @slow"
+$ hunt run features/billing       # a directory or a Feature file
+$ hunt run features/upgrade.feature:12   # the Scenario that line 12 is part of, or one Examples row
 ```
 
 ## Workers

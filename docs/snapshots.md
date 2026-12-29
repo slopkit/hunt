@@ -66,6 +66,6 @@ Then("they see the {string} Screen", async (ctx, screen: string) => {
 | `hunt run -u` | written | replaced |
 | `hunt run --ci` | fails | fails |
 
-After a full, passing run (no `--tags`), Snapshots no Scenario used are reported as obsolete; `-u` removes them. The run ends with a line like `Snapshots: 5 matched, 1 written`.
+After a full, passing run (no `--tags`, Feature or `--scenarios-from`), Snapshots no Scenario used are reported as obsolete; `-u` removes them. The run ends with a line like `Snapshots: 5 matched, 1 written`.
 
 The Run Overview image and the hosted media store are in [hosted.md](hosted.md).

@@ -90,4 +90,4 @@ When `hunt.toml` has a `[server]` and its token is set, `hunt run` records a vid
 - Videos are H.264 MP4 at 15 frames per second. Recording does not change the screenshots.
 - A video shows what the page showed, including values that `mask` hides in a Screen's screenshot. Turn it off with `video = false` under `[browser]` if that is not acceptable.
 
-Screenshots go to `artifacts` (default `.hunt/runs`) under the run id and the Scenario.
+Screenshots go to `artifacts` (default `.hunt/runs`) under the run id and the Scenario. When a Step or an `After` hook fails while the browser is open, the page as it was then is kept there as `failed.png`, and the output names the file. No `mask` applies to that picture.

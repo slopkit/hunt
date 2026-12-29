@@ -91,5 +91,5 @@ Then("a mask hides what is in a shadow root, and gives it back", async (ctx) => 
 
 After((ctx) => {
   state(ctx).server?.close();
-  if (ctx.scenario.tags.some((t) => t.replace("@", "") === "broken")) throw new Error("the hook found something");
+  if (ctx.scenario.tags.some((t) => t.replace("@", "") === "broken")) assert.fail("the hook found something");
 });

@@ -190,6 +190,9 @@ pub async fn run_scenario(
             },
         };
         blocked = outcome.status != StepStatus::Passed;
+        if outcome.status == StepStatus::Failed {
+            services.failed(&scenario.id).await;
+        }
         steps.push(outcome);
     }
 
@@ -201,6 +204,9 @@ pub async fn run_scenario(
         )
         .await;
     if let Err(e) = end {
+        if !blocked {
+            services.failed(&scenario.id).await;
+        }
         fail_last(&mut steps, &scenario.id, &e.to_string());
     }
     services.scenario_ended(&scenario.id).await;

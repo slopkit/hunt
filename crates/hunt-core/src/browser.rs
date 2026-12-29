@@ -635,6 +635,11 @@ impl Browser {
             .join(file)
     }
 
+    /// Where the picture of a failed Scenario's page goes.
+    pub fn failure_path(&self, scenario_id: &str) -> PathBuf {
+        self.artifacts.join(slug(scenario_id)).join("failed.png")
+    }
+
     /// Handles a `browser.*` call from a Step.
     pub async fn handle(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let scenario = params

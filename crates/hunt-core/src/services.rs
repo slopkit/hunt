@@ -87,6 +87,9 @@ fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
     })
 }
 
+/// How long a page that failed may take to be drawn.
+const FAILURE_PICTURE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Why a changed screenshot whose Baseline image is missing fails its Step.
 fn missing_baseline(screen: &str, hash: &str, media: &Path, shot: &Path) -> String {
     format!(
@@ -174,6 +177,19 @@ impl HuntServices {
         self.browser
             .step_started(scenario_id, trace_id, trace)
             .await;
+    }
+
+    /// Keeps a picture of what the browser shows when a Step or hook failed,
+    /// and says where it is. A picture that cannot be taken hides no failure.
+    pub async fn failed(&self, scenario_id: &str) {
+        if !self.browser.is_open(scenario_id).await {
+            return;
+        }
+        let path = self.browser.failure_path(scenario_id);
+        let picture = self.browser.capture_screen(scenario_id, &path, &[], false, None);
+        if let Ok(Ok(_)) = tokio::time::timeout(FAILURE_PICTURE, picture).await {
+            self.log(&json!({ "scenarioId": scenario_id, "message": format!("the page when it failed: {}", path.display()) }));
+        }
     }
 
     pub async fn scenario_ended(&self, scenario_id: &str) {
