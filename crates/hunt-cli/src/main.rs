@@ -797,7 +797,12 @@ async fn push_videos(client: hunt_remote::Client, artifacts: PathBuf, videos: Ve
     }
 }
 
-fn selected(config: &Config, tags: Option<&str>, features: &[String], dir: &Path) -> Result<Vec<ScenarioRun>> {
+fn selected(
+    config: &Config,
+    tags: Option<&str>,
+    features: &[String],
+    dir: &Path,
+) -> Result<Vec<ScenarioRun>> {
     let filter = tags.map(TagFilter::parse).transpose()?;
     let mut all = Vec::new();
     for path in suite::discover(&config.features_path())? {

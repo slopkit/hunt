@@ -186,7 +186,9 @@ impl HuntServices {
             return;
         }
         let path = self.browser.failure_path(scenario_id);
-        let picture = self.browser.capture_screen(scenario_id, &path, &[], false, None);
+        let picture = self
+            .browser
+            .capture_screen(scenario_id, &path, &[], false, None);
         if let Ok(Ok(_)) = tokio::time::timeout(FAILURE_PICTURE, picture).await {
             self.log(&json!({ "scenarioId": scenario_id, "message": format!("the page when it failed: {}", path.display()) }));
         }
@@ -245,11 +247,16 @@ impl HuntServices {
         }
         if !p.compare {
             let slug = slug_str(&format!("screen {label}"));
-            let path = (1..)
-                .map(|n| if n == 1 { format!("{slug}.png") } else { format!("{slug}-{n}.png") })
-                .map(|file| self.browser.screen_path(&p.scenario_id, &file))
-                .find(|path| !path.exists())
-                .expect("some number is free");
+            let mut path = self
+                .browser
+                .screen_path(&p.scenario_id, &format!("{slug}.png"));
+            let mut n = 1;
+            while path.exists() {
+                n += 1;
+                path = self
+                    .browser
+                    .screen_path(&p.scenario_id, &format!("{slug}-{n}.png"));
+            }
             self.browser
                 .capture_screen(&p.scenario_id, &path, &p.mask, p.full, None)
                 .await?;
