@@ -4,6 +4,8 @@
 $ hunt run                        # one Step Host, Scenarios one after another
 $ hunt run --workers 4            # four Step Hosts (or `workers = 4` in hunt.toml)
 $ hunt run -t "@smoke and not @slow"
+$ hunt run features/billing       # a directory or a Feature file
+$ hunt run features/upgrade.feature:12   # the Scenario that line 12 is part of, or one Examples row
 ```
 
 ## Workers
@@ -15,6 +17,10 @@ A Scenario tagged `@controlled` (on the Scenario, its Examples, the Rule or the 
 Output is one block per Scenario, printed in Scenario order whichever worker finishes first, so the output (apart from durations) is the same for any number of workers. A Step's `ctx.log` lines appear under that Step. Anything a Step writes to stderr directly is not buffered.
 
 Two Scenarios whose Snapshot names collide are refused as before. A Step that keeps state outside Hunt (a shared database row, a fixed port) is the product's to make parallel-safe: tag it `@controlled` if it cannot be.
+
+## Hooks
+
+`Before` hooks run before a Scenario's first Step, `After` hooks after its last one, also when a Step failed. An `After` hook that throws fails the Scenario: the last Step is reported as failed with `After hook:` and what the hook said. When a Step had failed already, that failure stays and the hook's is printed to stderr. So an `After` hook can hold what is true of every Scenario, such as "no page wrote an error to the console".
 
 ## Cucumber Messages
 

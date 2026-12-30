@@ -62,6 +62,13 @@ struct ScreenParams {
     mask: Vec<String>,
     #[serde(default)]
     full: bool,
+    /// `false` keeps the screenshot without making it a Snapshot.
+    #[serde(default = "yes")]
+    compare: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn failure(message: String) -> RpcError {
@@ -79,6 +86,9 @@ fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, RpcError> {
         data: None,
     })
 }
+
+/// How long a page that failed may take to be drawn.
+const FAILURE_PICTURE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Why a changed screenshot whose Baseline image is missing fails its Step.
 fn missing_baseline(screen: &str, hash: &str, media: &Path, shot: &Path) -> String {
@@ -169,6 +179,21 @@ impl HuntServices {
             .await;
     }
 
+    /// Keeps a picture of what the browser shows when a Step or hook failed,
+    /// and says where it is. A picture that cannot be taken hides no failure.
+    pub async fn failed(&self, scenario_id: &str) {
+        if !self.browser.is_open(scenario_id).await {
+            return;
+        }
+        let path = self.browser.failure_path(scenario_id);
+        let picture = self
+            .browser
+            .capture_screen(scenario_id, &path, &[], false, None);
+        if let Ok(Ok(_)) = tokio::time::timeout(FAILURE_PICTURE, picture).await {
+            self.log(&json!({ "scenarioId": scenario_id, "message": format!("the page when it failed: {}", path.display()) }));
+        }
+    }
+
     pub async fn scenario_ended(&self, scenario_id: &str) {
         self.browser.scenario_ended(scenario_id).await;
         self.snapshots.scenario_ended(scenario_id);
@@ -219,6 +244,25 @@ impl HuntServices {
         if !self.browser.is_open(&p.scenario_id).await {
             self.snapshots.record_screen(record);
             return Ok(json!({ "screen": label, "outcome": null }));
+        }
+        if !p.compare {
+            let slug = slug_str(&format!("screen {label}"));
+            let mut path = self
+                .browser
+                .screen_path(&p.scenario_id, &format!("{slug}.png"));
+            let mut n = 1;
+            while path.exists() {
+                n += 1;
+                path = self
+                    .browser
+                    .screen_path(&p.scenario_id, &format!("{slug}-{n}.png"));
+            }
+            self.browser
+                .capture_screen(&p.scenario_id, &path, &p.mask, p.full, None)
+                .await?;
+            record.screenshot = Some(path.clone());
+            self.snapshots.record_screen(record);
+            return Ok(json!({ "screen": label, "outcome": null, "screenshot": path }));
         }
 
         let slot = self

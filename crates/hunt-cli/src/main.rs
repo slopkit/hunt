@@ -69,6 +69,9 @@ enum Command {
     },
     /// List Features, Scenarios and Steps.
     List {
+        /// Only these Feature files or directories; `FILE:LINE` is one Scenario.
+        #[arg(value_name = "FEATURE")]
+        features: Vec<String>,
         /// Only Scenarios matching this tag expression, e.g. "@smoke and not @slow".
         #[arg(long, short)]
         tags: Option<String>,
@@ -149,6 +152,10 @@ enum Command {
     },
     /// Run Scenarios.
     Run {
+        /// Only these Feature files or directories; `FILE:LINE` is one Scenario.
+        #[arg(value_name = "FEATURE")]
+        features: Vec<String>,
+        /// Only Scenarios matching this tag expression, e.g. "@smoke and not @slow".
         #[arg(long, short)]
         tags: Option<String>,
         /// Only the Scenarios whose ids are listed in this file, one per line (from `hunt select`).
@@ -319,8 +326,8 @@ async fn run(cli: Cli) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::List { tags, json } => {
-            let scenarios = selected(&config, tags.as_deref())?;
+        Command::List { features, tags, json } => {
+            let scenarios = selected(&config, tags.as_deref(), &features, &cli.dir)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&scenarios)?);
             } else {
@@ -474,9 +481,9 @@ async fn run(cli: Cli) -> Result<i32> {
             select_cmd::run(config, args).await?;
             Ok(0)
         }
-        Command::Run { tags, scenarios_from, json, format, messages, workers, update, ci, map } => {
+        Command::Run { features, tags, scenarios_from, json, format, messages, workers, update, ci, map } => {
             let format = format.unwrap_or(if json { Format::Json } else { Format::Text });
-            let mut scenarios = selected(&config, tags.as_deref())?;
+            let mut scenarios = selected(&config, tags.as_deref(), &features, &cli.dir)?;
             if let Some(file) = &scenarios_from {
                 let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
                 let want: std::collections::BTreeSet<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -592,7 +599,7 @@ async fn run(cli: Cli) -> Result<i32> {
                 return Err(e.context("writing Cucumber Messages"));
             }
             // Obsolete Snapshots are only known after a full, passing run.
-            let complete = tags.is_none() && ok;
+            let complete = features.is_empty() && tags.is_none() && scenarios_from.is_none() && ok;
             let snaps = services.snapshots.finish(update && complete, complete)?;
             if mode != Update::None && (update || snaps.written + snaps.updated > 0) {
                 push_baseline(&config).await;
@@ -790,17 +797,20 @@ async fn push_videos(client: hunt_remote::Client, artifacts: PathBuf, videos: Ve
     }
 }
 
-fn selected(config: &Config, tags: Option<&str>) -> Result<Vec<ScenarioRun>> {
+fn selected(
+    config: &Config,
+    tags: Option<&str>,
+    features: &[String],
+    dir: &Path,
+) -> Result<Vec<ScenarioRun>> {
     let filter = tags.map(TagFilter::parse).transpose()?;
-    let mut out = Vec::new();
+    let mut all = Vec::new();
     for path in suite::discover(&config.features_path())? {
-        let feature = suite::load(&path)?;
-        for s in feature.scenarios {
-            if filter.as_ref().is_none_or(|f| f.matches(&s.tags)) {
-                out.push(s);
-            }
-        }
+        all.extend(suite::load(&path)?.scenarios);
     }
+    // Tags come last: a Feature without a Scenario for them is no mistake.
+    let mut out = suite::pick(all, features, dir)?;
+    out.retain(|s| filter.as_ref().is_none_or(|f| f.matches(&s.tags)));
     Ok(out)
 }
 

@@ -20,7 +20,7 @@ import type { Db } from "./db.ts";
 import type { Terminal } from "./terminal.ts";
 import type { Expectation, ScreenOptions, ScreenResult } from "./snapshot.ts";
 
-export type { Browser, Target } from "./browser.ts";
+export type { Browser, Emulation, Target } from "./browser.ts";
 export type { Db, DataSource, Row } from "./db.ts";
 export type { Terminal, TapeRun, TapeCommand, TapeExpectation, TapeOptions } from "./terminal.ts";
 
@@ -190,7 +190,7 @@ export function Before(fn: HookFn): void {
   registry.before.push(fn);
 }
 
-/** Runs after each Scenario, even when a Step failed. */
+/** Runs after each Scenario, even when a Step failed. One that throws fails the Scenario. */
 export function After(fn: HookFn): void {
   registry.after.push(fn);
 }

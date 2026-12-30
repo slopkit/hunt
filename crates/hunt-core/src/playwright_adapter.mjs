@@ -76,6 +76,8 @@ class Session {
   headers = {};
   clock = null;
   video = null;
+  viewport = { width: 1280, height: 720 };
+  colorScheme = undefined;
 
   async page() {
     this.opening ??= this.open();
@@ -88,7 +90,7 @@ class Session {
 
   async open() {
     const b = await getBrowser();
-    const base = { extraHTTPHeaders: this.headers, viewport: { width: 1280, height: 720 } };
+    const base = { extraHTTPHeaders: this.headers, viewport: this.viewport, colorScheme: this.colorScheme };
     if (this.video) {
       try {
         this.context = await b.newContext({ ...base, recordVideo: { dir: this.video.dir, size: base.viewport } });
@@ -103,7 +105,12 @@ class Session {
     this.context ??= await b.newContext(base);
     this.context.setDefaultTimeout(TIMEOUT);
     if (this.clock) await this.context.addInitScript({ content: this.clock });
-    this.context.on("page", (page) => this.watch(page));
+    this.context.on("page", (page) => {
+      this.watch(page);
+      // A tab opened later begins with what the context was made with.
+      if (this.viewport !== base.viewport) page.setViewportSize(this.viewport).catch(() => {});
+      if (this.colorScheme !== base.colorScheme) page.emulateMedia({ colorScheme: this.colorScheme }).catch(() => {});
+    });
     this.current ??= await this.context.newPage();
     this.watch(this.current);
   }
@@ -120,6 +127,23 @@ class Session {
     await this.context.addInitScript({ content: script });
     const places = this.context.pages().flatMap((p) => [...p.frames(), ...p.workers()]);
     await Promise.all(places.map((p) => p.evaluate(script).catch(ignoreGone)));
+  }
+
+  /** `set viewport W H [SCALE]` and `set media dark|light`, now and for later tabs. */
+  async emulate([what, ...values]) {
+    if (what === "media") {
+      this.colorScheme = values[0];
+    } else {
+      const [width, height, scale = 1] = values.map(Number);
+      if (scale !== 1) throw new Error("with Playwright a page's scale cannot change: leave it out");
+      this.viewport = { width, height };
+    }
+    if (!this.opening) return;
+    await this.opening;
+    for (const page of this.context.pages()) {
+      if (what === "media") await page.emulateMedia({ colorScheme: this.colorScheme });
+      else await page.setViewportSize(this.viewport);
+    }
   }
 
   async close() {
@@ -332,6 +356,7 @@ const flag = (args, name) => (args.includes(name) ? args[args.indexOf(name) + 1]
 async function command(session, [name, ...args]) {
   switch (name) {
     case "set": {
+      if (args[0] === "viewport" || args[0] === "media") return (await session.emulate(args)) ?? {};
       if (args[0] !== "headers") throw new Error(`unknown setting ${args[0]}`);
       session.headers = JSON.parse(args[1]);
       await session.opening;

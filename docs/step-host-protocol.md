@@ -15,7 +15,7 @@ Both sides send requests. The core does not wait for one exchange to finish befo
 | `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location }] }` |
 | `scenario.start` | `{ id, feature, name, tags, runId, traceId }` | `null`. Runs `Before` hooks. |
 | `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace, captureValue? }` | `{ status, durationMs, error?: { message, stack }, candidates?, definition?, arguments?, value? }` |
-| `scenario.end` | `{ id }` | `null`. Runs `After` hooks. |
+| `scenario.end` | `{ id }` | `null`. Runs `After` hooks. An error fails the Scenario. |
 | `shutdown` | `null` | `null`, then the host exits. |
 
 `status` is one of `passed`, `failed`, `undefined` (no definition matches), or `ambiguous` (more than one matches; `candidates` lists them). The core marks the Steps after a non-passing Step as `skipped` without sending them.

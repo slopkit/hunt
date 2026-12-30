@@ -83,6 +83,63 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// Keeps the Scenarios of the given Feature files and directories. `file:line`
+/// names the Scenario there: an Examples row, or whatever the line is part of.
+/// Relative paths are looked up in `dir`. One that names nothing is an error.
+pub fn pick(scenarios: Vec<ScenarioRun>, paths: &[String], dir: &Path) -> Result<Vec<ScenarioRun>> {
+    if paths.is_empty() {
+        return Ok(scenarios);
+    }
+    let real = |p: &str| Path::new(p).canonicalize();
+    let files: Vec<PathBuf> = scenarios
+        .iter()
+        .map(|s| {
+            let file =
+                s.id.rsplit_once(':')
+                    .map_or(s.id.as_str(), |(file, _)| file);
+            real(file).unwrap_or_else(|_| file.into())
+        })
+        .collect();
+    let mut keep = vec![false; scenarios.len()];
+    for path in paths {
+        let (name, line) = match path.rsplit_once(':') {
+            Some((name, line)) if line.parse::<usize>().is_ok() => (name, line.parse().ok()),
+            _ => (path.as_str(), None),
+        };
+        let place = dir.join(name);
+        let place = place
+            .canonicalize()
+            .with_context(|| format!("cannot find {}", place.display()))?;
+        let mut here: Vec<usize> = (0..scenarios.len())
+            .filter(|&i| files[i].starts_with(&place))
+            .collect();
+        if let Some(line) = line {
+            let row = here.iter().any(|&i| scenarios[i].line == line);
+            let start = here
+                .iter()
+                .map(|&i| scenarios[i].scenario_line)
+                .filter(|&l| l <= line)
+                .max();
+            here.retain(|&i| {
+                if row {
+                    scenarios[i].line == line
+                } else {
+                    Some(scenarios[i].scenario_line) == start
+                }
+            });
+        }
+        anyhow::ensure!(!here.is_empty(), "no Scenario in {path}");
+        for i in here {
+            keep[i] = true;
+        }
+    }
+    Ok(scenarios
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(s, keep)| keep.then_some(s))
+        .collect())
+}
+
 /// Parses one `.feature` file.
 pub fn load(path: &Path) -> Result<FeatureFile> {
     let env = GherkinEnv::default();
@@ -223,8 +280,13 @@ fn step(s: &Step, values: Option<&[(&str, &str)]>) -> StepRun {
 /// The parser keeps the newline after the opening and before the closing
 /// delimiter; Cucumber does not.
 fn trim_doc_string(d: &str) -> &str {
-    let d = d.strip_prefix("\r\n").or_else(|| d.strip_prefix('\n')).unwrap_or(d);
-    d.strip_suffix("\r\n").or_else(|| d.strip_suffix('\n')).unwrap_or(d)
+    let d = d
+        .strip_prefix("\r\n")
+        .or_else(|| d.strip_prefix('\n'))
+        .unwrap_or(d);
+    d.strip_suffix("\r\n")
+        .or_else(|| d.strip_suffix('\n'))
+        .unwrap_or(d)
 }
 
 fn substitute(text: &str, values: &[(&str, &str)]) -> String {
@@ -289,7 +351,42 @@ Feature: Upgrade
         assert_eq!(declined.name, "Card declined");
         assert_eq!(declined.tags, vec!["billing", "declines"]);
         assert_eq!(declined.steps[1].text, r#"I upgrade with card "0002""#);
-        assert_eq!(declined.steps[2].text, r#"I see the "Upgrade declined" screen"#);
+        assert_eq!(
+            declined.steps[2].text,
+            r#"I see the "Upgrade declined" screen"#
+        );
         assert_ne!(declined.id, f.scenarios[3].id);
+    }
+
+    #[test]
+    fn picks_scenarios_by_file_and_line() {
+        let dir = std::env::temp_dir().join(format!("hunt-pick-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("more")).unwrap();
+        std::fs::write(dir.join("a.feature"), SRC).unwrap();
+        std::fs::write(dir.join("more/b.feature"), SRC).unwrap();
+        let all: Vec<ScenarioRun> = discover(&dir)
+            .unwrap()
+            .iter()
+            .flat_map(|f| load(f).unwrap().scenarios)
+            .collect();
+        let names = |paths: &[&str]| -> Vec<String> {
+            let paths: Vec<String> = paths.iter().map(|p| (*p).into()).collect();
+            pick(all.clone(), &paths, &dir)
+                .unwrap()
+                .iter()
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&[]).len(), 8);
+        assert_eq!(names(&["more"]).len(), 4);
+        assert_eq!(names(&["a.feature", "a.feature:8"]).len(), 4);
+        // A Step's line, the Outline's own line, and one of its rows.
+        assert_eq!(names(&["a.feature:9"]), ["Card accepted"]);
+        assert_eq!(names(&["a.feature:18"]).len(), 2);
+        assert_eq!(names(&["a.feature:26"]), ["Card expired"]);
+        for wrong in ["c.feature", "a.feature:1"] {
+            assert!(pick(all.clone(), &[wrong.into()], &dir).is_err(), "{wrong}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

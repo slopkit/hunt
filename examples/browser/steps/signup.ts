@@ -128,6 +128,11 @@ Then("the page can be read, measured and audited", async (ctx) => {
   const audit = (await browser.a11y()) as { counts: { passes: number }; violations: { id: string }[] };
   assert.ok(audit.counts.passes > 0);
   assert.ok(audit.violations.some((v) => v.id === "html-has-lang"));
+  await browser.emulate({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+  const seen = () => browser.eval("[innerWidth, innerHeight, matchMedia('(prefers-color-scheme: dark)').matches]");
+  assert.deepEqual(await seen(), [390, 844, true]);
+  await browser.open(app(ctx).url!);
+  assert.deepEqual(await seen(), [390, 844, true], "it stays for the next page");
 });
 
 Then("a Screen shows the page and leaves it as it was", async (ctx) => {

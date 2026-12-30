@@ -26,6 +26,7 @@ import { addStub, removeStubs, stubCalls } from "./stubs.ts";
 import { browserDriver, makeClock, resetClock } from "./clock.ts";
 import { makeExpect, makeScreen } from "./snapshot.ts";
 import { makeBrowser } from "./browser.ts";
+import { Engine } from "./engine.ts";
 import { makeTerminal } from "./terminal.ts";
 import { makeDb } from "./db.ts";
 
@@ -120,11 +121,15 @@ interface Live {
   /** Whether this Scenario registered Stubs that must be removed at the end. */
   stubbed: boolean;
   clockShifted: boolean;
+  engine: Engine;
 }
 const contexts = new Map<string, Live>();
 
 function makeContext(info: ScenarioInfo): Live {
+  const call = <T>(method: string, params?: unknown) =>
+    callCore<T>(method, { scenarioId: info.id, ...(params as object) });
   const live = {
+    engine: new Engine(call),
     stubbed: false,
     clockShifted: false,
     trace: {
@@ -156,9 +161,7 @@ function makeContext(info: ScenarioInfo): Live {
     call<T>(method: string, params?: unknown) {
       return callCore<T>(method, { scenarioId: info.id, ...(params as object) });
     },
-    browser: makeBrowser((method, params) =>
-      callCore(method, { scenarioId: info.id, ...(params as object) }),
-    ),
+    browser: makeBrowser(call, live.engine),
     terminal: makeTerminal((method, params) =>
       callCore(method, { scenarioId: info.id, ...(params as object) }),
     ),
@@ -208,6 +211,7 @@ async function scenarioEnd(params: { id: string }) {
     for (const hook of registry.after) await hook(live.ctx);
   } finally {
     try {
+      await live.engine.close();
       if (live.stubbed) await removeStubs(live.ctx.scenario.runId, live.ctx.scenario.traceId);
     } finally {
       if (live.clockShifted) await resetClock();
@@ -349,10 +353,12 @@ lines.on("line", (line) => {
     },
     (e) => {
       if (id != null) {
+        // Errors of Node have a code too, such as "ERR_ASSERTION", which the core cannot read.
+        const code: unknown = e?.code;
         send({
           jsonrpc: "2.0",
           id,
-          error: { code: (e as any)?.code ?? -32603, message: errorOf(e).message },
+          error: { code: Number.isInteger(code) ? (code as number) : -32603, message: errorOf(e).message },
         });
       }
     },
