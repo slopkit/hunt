@@ -20,7 +20,7 @@ Two Scenarios whose Snapshot names collide are refused as before. A Step that ke
 
 ## Hooks
 
-`Before` hooks run before a Scenario's first Step, `After` hooks after its last one, also when a Step failed. An `After` hook that throws fails the Scenario: the last Step is reported as failed with `After hook:` and what the hook said. When a Step had failed already, that failure stays and the hook's is printed to stderr. So an `After` hook can hold what is true of every Scenario, such as "no page wrote an error to the console".
+`Before` hooks run before a Scenario's first Step, `After` hooks after its last one, also when a Step failed. An `After` hook that throws fails the Scenario: the last Step is reported as failed with `After hook:` and what the hook said, or the Scenario itself when it has no Steps. When a Step had failed already, that failure stays and the hook's is printed to stderr. So an `After` hook can hold what is true of every Scenario, such as "no page wrote an error to the console".
 
 ## Cucumber Messages
 

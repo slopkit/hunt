@@ -26,4 +26,5 @@ echo "ok: Playwright in Hunt's tab, emulation, Screens without a Snapshot, masks
 expect 1 "After hook: the hook found something" "$hunt" -C examples/engine run -t @broken
 picture=$(sed -n 's/.*the page when it failed: //p' <<<"$out")
 [ -s "$picture" ] || { echo "$out"; echo "FAIL: no picture of the page"; exit 1; }
-echo "ok: a failing After hook fails its Scenario, and the page is kept"
+grep -q "2 scenarios: 0 passed, 2 failed" <<<"$out" || { echo "$out"; echo "FAIL: a Scenario without Steps passed"; exit 1; }
+echo "ok: a failing After hook fails its Scenario, with Steps or without, and the page is kept"

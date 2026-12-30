@@ -656,6 +656,7 @@ mod tests {
             scenario: scenarios[0].clone(),
             trace_id: String::new(),
             steps: vec![step(0, StepStatus::Passed), step(1, StepStatus::Failed), step(2, StepStatus::Skipped)],
+            hook_error: None,
             logs: vec![],
             started_ms: 1000,
             duration_ms: 10.0,

@@ -59,6 +59,11 @@ pub fn scenario(outcome: &ScenarioOutcome) -> String {
             let _ = writeln!(out, "        matches: {c}");
         }
     }
+    if let Some(err) = &outcome.hook_error {
+        for line in err.message.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+    }
     out
 }
 

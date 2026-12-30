@@ -22,3 +22,6 @@ Feature: Reaching the engine behind the browser API
   @broken
   Scenario: An After hook that fails
     Given a page made of web components
+
+  @broken
+  Scenario: An After hook that fails when there is no Step
