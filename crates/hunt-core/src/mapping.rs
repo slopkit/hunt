@@ -513,7 +513,6 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::StepStatus;
     use crate::suite::{ScenarioRun, StepKind, StepRun};
 
     fn step(text: &str) -> StepRun {

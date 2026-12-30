@@ -151,13 +151,10 @@ pub fn step(config: &Config, name: &str) -> Result<Created> {
     let base = glob_base(pattern);
 
     let file = parts.pop().expect("a name has at least one part");
-    let extension = explicit_extension(&file)
-        .map(|ext| ext.to_string())
-        .unwrap_or_else(|| glob_extension(pattern).to_string());
     let file = if explicit_extension(&file).is_some() {
         file
     } else {
-        format!("{file}.{extension}")
+        format!("{file}.{}", glob_extension(pattern))
     };
     let mut path = PathBuf::from(base);
     if !path.is_absolute() {
@@ -237,7 +234,6 @@ fn strip_extension(parts: &mut [String], extension: &str, name: &str) -> Result<
 fn glob_base(pattern: &str) -> &str {
     let literal = pattern.split(['*', '?', '[']).next().unwrap_or_default();
     match literal.rsplit_once('/') {
-        Some((dir, "")) => dir,
         Some((dir, _)) => dir,
         None => "",
     }

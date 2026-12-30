@@ -226,8 +226,6 @@ pub async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     })
 }
 
-/* ---------- Projects ---------- */
-
 /// A project's newest run and main's recent results.
 struct ProjectView {
     name: String,
@@ -351,8 +349,6 @@ async fn project_row(cx: &Cx, view: ProjectView) -> Result<impl View> {
         </tr>
     })
 }
-
-/* ---------- Runs ---------- */
 
 /// A run's result as its cell, its word and the word's class.
 fn result(status: Status) -> (Mark, &'static str, &'static str) {
@@ -535,21 +531,13 @@ async fn run_row(cx: &Cx, project: String, run: Arc<RunRecord>) -> Result<impl V
     })
 }
 
-/* ---------- One run ---------- */
-
 /// A Snapshot that is new or changed, with main's image when there is one.
 struct Change {
     entry: ScreenEntry,
     before: Option<String>,
 }
 
-fn changes(
-    s: &AppState,
-    project: &str,
-    run: &RunRecord,
-    earlier: &[Arc<RunRecord>],
-) -> Vec<Change> {
-    let _ = (s, project);
+fn changes(run: &RunRecord, earlier: &[Arc<RunRecord>]) -> Vec<Change> {
     run.screens
         .iter()
         .filter(|e| {
@@ -594,7 +582,7 @@ impl RunView {
             .iter()
             .map(|t| triage::recording_diff(t, &earlier, |h| s.store.read_media(&p, h)))
             .collect();
-        let changes = changes(s, &p, &run, &earlier);
+        let changes = changes(&run, &earlier);
         Ok(RunView {
             project: p,
             run,

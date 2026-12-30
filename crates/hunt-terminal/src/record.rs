@@ -222,7 +222,7 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
         .map(|o| dir.join(o.trim_end_matches('/')))
         .filter(|p| p.exists() && Some(p) != cast_path.as_ref())
         .collect();
-    let mut run = TapeRun {
+    let run = TapeRun {
         name: tape.name.clone(),
         tape: PathBuf::from(rel(&path.to_string_lossy())),
         passed,
@@ -238,7 +238,6 @@ pub async fn run(config: &TerminalConfig, root: &Path, path: &Path, dir: &Path) 
     std::fs::write(&run.page, html::recording(&run)?)?;
     std::fs::write(dir.join("result.json"), serde_json::to_string_pretty(&run)?)?;
     let _ = std::fs::remove_dir_all(&shim_dir);
-    run.dir = dir;
     Ok(run)
 }
 

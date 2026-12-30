@@ -65,7 +65,6 @@ include:
   - component: $CI_SERVER_FQDN/slopkit/cram/release@main
     inputs:
       app: hunt
-      config: cram.toml
       website_project: slopkit/hunt-website
       website_root: public
       website_token: CRAM_WEBSITE_TOKEN

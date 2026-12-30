@@ -78,9 +78,7 @@ fn default_max_rows() -> usize {
 
 impl DataSourceConfig {
     fn kind(&self, url: &str) -> Kind {
-        let mysql = ["mysql://", "mariadb://"]
-            .iter()
-            .any(|s| url.starts_with(s));
+        let mysql = url.starts_with("mysql://") || url.starts_with("mariadb://");
         self.kind
             .unwrap_or(if mysql { Kind::Mysql } else { Kind::Postgres })
     }
