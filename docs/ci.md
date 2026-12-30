@@ -163,6 +163,8 @@ To test each Thread on its own preview, make one first and name it: `after = "pu
 
 **What the Thread shows.** Each run leaves a [Run Page](../CONTEXT.md) as an Artifact, also when it fails: `hunt-12-passed.html`, or `hunt-1-of-12-failed.html` with the Steps, the error and the Screens of every failed Scenario, and the last Screen of each as a picture beside it (10 at most). The page links to the run at the Hosted Service, which has the videos; they are kept [nowhere else](adr/2026-12-22-scenario-videos-server-only-adr.md). `hunt page` writes the same page from any run. A `mask` hides in it what it hides in the screenshots.
 
+**What changed.** Both Checks also say to Pile which Scenarios and Screens there are ([`templates/changes.mjs`](../templates/changes.mjs)), every 5 seconds while the suite runs. Pile compares that with the default branch and shows in the Thread what fails now, what is new and which Screens look different. A Scenario that the Selection left out keeps the result of the version it last ran for. It needs `node` in `packages`, and a Pile that knows `changes` in a Check (its docs/checks.md). A Scenario or a Screen is known by its name: with another name it is a new one.
+
 **What to know**
 
 - The inputs and their defaults are at the top of [the file](../.pile/shared/hunt.toml).

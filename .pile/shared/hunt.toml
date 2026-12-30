@@ -79,8 +79,14 @@ reads = ["{{input.hunt}}"]
 timeout = "1h"
 one_at_a_time = "{{input.one_at_a_time}}"
 artifacts = ["hunt-page/**"]
+# What changed: Scenarios and Screens. It runs after `run` and finds only the
+# folder of the Check, so Hunt's repository is cloned into it.
+changes = "node .hunt/tool/templates/changes.mjs"
+changes_every = "5s"
+compares_with = "main"
 run = '''
-hunt="$(mktemp -d)/hunt"
+hunt=.hunt/tool
+rm -rf "$hunt"
 git clone --quiet "$PILE_URL/$PILE_ORG/{{input.hunt}}.git" "$hunt"
 git -C "$hunt" -c advice.detachedHead=false checkout --quiet "{{use.version}}"
 HUNT_ENVIRONMENT_URL="{{input.thread_url}}"
@@ -108,8 +114,11 @@ reads = ["{{input.hunt}}"]
 timeout = "1h"
 one_at_a_time = "{{input.one_at_a_time}}"
 artifacts = ["hunt-page/**"]
+changes = "node .hunt/tool/templates/changes.mjs"
+changes_every = "5s"
 run = '''
-hunt="$(mktemp -d)/hunt"
+hunt=.hunt/tool
+rm -rf "$hunt"
 git clone --quiet "$PILE_URL/$PILE_ORG/{{input.hunt}}.git" "$hunt"
 git -C "$hunt" -c advice.detachedHead=false checkout --quiet "{{use.version}}"
 export HUNT_ENVIRONMENT_URL="{{input.environment_url}}"
