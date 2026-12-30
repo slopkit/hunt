@@ -15,6 +15,16 @@
 
       packages = forAllSystems (pkgs:
         let built = pkgs.callPackage ./nix/package.nix { }; in
-        built // { default = built.hunt; });
+        built // {
+          default = built.hunt;
+          # What a release ships (cram.toml): the same binary and assets with
+          # only the shared libraries the binary loads, 10.7 MB less to download.
+          hunt-slim = pkgs.callPackage ./nix/slim-closure.nix { package = built.hunt; };
+        });
+
+      # `hunt --version` from the release closure, with nothing else in the store.
+      checks = forAllSystems (pkgs: {
+        hunt-slim-starts = self.packages.${pkgs.stdenv.hostPlatform.system}.hunt-slim.tests.starts;
+      });
     };
 }

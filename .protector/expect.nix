@@ -8,7 +8,6 @@
     { policy = "clippy/clippy::expect_used"; subject = "crates/hunt-core/src/trace.rs"; digest = "6aaea75218c310967066c6941c0f28358a8bc3d844b8fcef13b70627ff7aabda"; }
     { policy = "clippy/clippy::unwrap_used"; subject = "crates/hunt-core/src/services.rs"; digest = "ed130d8a228c6890f1a5c0b856077e11ef2427df49f1c3169493a67f71795473"; }
     { policy = "clippy/clippy::unwrap_used"; subject = "crates/hunt-core/src/snapshots.rs"; digest = "658ae532e3a394cc7a9bd62352ab137c654ce0974de9332eda3ad3683f904f17"; }
-    { policy = "deadnix/unused-lambda-pattern"; subject = "flake.nix"; digest = "a72242f039c0dd87ddf3fc07ecf72ecae06eb62fbd87ab313226a8ac7d744124"; }
     { policy = "nixfmt/nixfmt"; subject = "flake.nix"; digest = "60c80c6b780d60b4ffd6036c70567a51d73fdff6ce7c17e2d0fc19db07ba2cd0"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/main.rs"; digest = "d4445e2145fe1ce50589967ed68ca85fac83da56bb5dc3e340008383a5abb938"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-cli/src/select_cmd.rs"; digest = "ef2de571b322d7721600235ecaba3a398140928dc8f27024b05cf5d86fa9880f"; }

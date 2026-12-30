@@ -47,6 +47,8 @@ $ nix build .#hunt        # result/bin/hunt
 $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its dependencies
 ```
 
+`.#hunt-slim` is what a release packs: the same binary and assets with only the shared libraries the binary loads ([ADR](docs/adr/2026-12-30-release-closure-adr.md)).
+
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
 
 [`rig/`](rig/flake.nix) is a [Rig](https://rig.slopkit.dev/) workspace with the layer `hunt` (the CLI, the SDK at `$HUNT_SDK`, node, bun, a browser and the `hunt` skill) and an agent that writes and runs Hunt suites. The layer builds from the revision it is read from. Another workspace takes it as a flake input, with Rig's layers `node`, `agent-browser` and `chromium` beside it:
