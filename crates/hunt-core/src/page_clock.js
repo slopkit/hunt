@@ -22,11 +22,7 @@
   for (const name of ["parse", "UTC"]) {
     Object.defineProperty(ShiftedDate, name, Object.getOwnPropertyDescriptor(RealDate, name));
   }
-  Object.defineProperty(ShiftedDate, "now", {
-    value: { now: () => now() }.now,
-    writable: true,
-    configurable: true,
-  });
+  Object.defineProperty(ShiftedDate, "now", { value: now, writable: true, configurable: true });
   // One prototype, so dates made before and after are `instanceof` both.
   Object.defineProperty(ShiftedDate, "prototype", { value: RealDate.prototype, writable: false });
   Object.defineProperty(RealDate.prototype, "constructor", {

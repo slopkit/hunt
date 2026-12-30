@@ -58,13 +58,6 @@ pub struct IndexFunction {
 }
 
 impl Index {
-    /// Reads an index: either the native `index.json` above, or a Mapping
-    /// Run's `map.json` (`scenarios[].steps[].coverage`), which is folded into
-    /// one entry per Scenario. `None` when the text is neither.
-    pub fn parse(text: &str) -> Option<Index> {
-        Self::parse_with(text, &BTreeMap::new())
-    }
-
     /// `prefixes` maps a service name to a path prefix put in front of that
     /// service's coverage file paths, for services whose root is not the
     /// repository root (`api` -> `services/api/`).
@@ -577,7 +570,7 @@ diff --git a/x b/x\n@@ -5,0 +6,2 @@\n";
 
     #[test]
     fn index_parse_rejects_other_json() {
-        assert!(Index::parse(r#"{"nodes":[]}"#).is_none());
-        assert!(Index::parse(r#"{"scenarios":[{"feature":"a","name":"b"}]}"#).is_some());
+        assert!(Index::parse_with(r#"{"nodes":[]}"#, &BTreeMap::new()).is_none());
+        assert!(Index::parse_with(r#"{"scenarios":[{"feature":"a","name":"b"}]}"#, &BTreeMap::new()).is_some());
     }
 }

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { Then, When, type Context, type Row } from "@slopkit/hunt";
 
-const parse = (arg: string): unknown => (arg === "null" ? null : /^\d+$/.test(arg) ? Number(arg) : arg);
-
 When("I query {string} with {string}", async (ctx: Context, sql: string, param: string) => {
   ctx.state.rows = await ctx.db.query(sql, [param]);
 });

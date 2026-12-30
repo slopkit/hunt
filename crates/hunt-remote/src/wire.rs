@@ -10,11 +10,9 @@ pub struct Upload {
     pub branch: String,
     pub commit: String,
     /// Which Environment the run was against, if the client knows.
-    #[serde(default)]
     pub environment: Option<String>,
     /// Cucumber Messages (NDJSON text) of the run. Without them the service
     /// knows which Screens were reached but not which Scenarios passed.
-    #[serde(default)]
     pub messages: Option<String>,
     /// One entry per Screen a Step declared (`screens.json`).
     #[serde(default)]
@@ -23,7 +21,6 @@ pub struct Upload {
     #[serde(default)]
     pub videos: Vec<VideoUpload>,
     /// A Mapping Run's `map.json`, kept as it came. Optional.
-    #[serde(default)]
     pub map: Option<serde_json::Value>,
     /// The Tapes the run played, by `hunt tape run` or from Steps.
     #[serde(default)]
@@ -41,7 +38,6 @@ pub struct TapeUpload {
     /// The `.tape` file, relative to the project.
     pub tape: String,
     pub passed: bool,
-    #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
     pub duration_ms: f64,
@@ -50,7 +46,6 @@ pub struct TapeUpload {
     #[serde(default)]
     pub expectations: Vec<ExpectationResult>,
     /// `sha256` of the Recording (`.cast`), stored under `/media/<hash>`.
-    #[serde(default)]
     pub cast: Option<String>,
 }
 
@@ -61,14 +56,11 @@ pub struct ScreenUpload {
     /// Index of the Step (in its Scenario) that declared the Screen.
     pub step: usize,
     pub screen: String,
-    #[serde(default)]
     pub state: Option<String>,
     /// How the screenshot compared with the Baseline (`matched`, `written`,
     /// `updated`, `mismatch`, `unverified`, `unrecorded`).
-    #[serde(default)]
     pub outcome: Option<String>,
     /// `sha256` of the screenshot, which is stored under `/media/<hash>`.
-    #[serde(default)]
     pub hash: Option<String>,
 }
 

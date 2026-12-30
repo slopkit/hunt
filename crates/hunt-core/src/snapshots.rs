@@ -229,9 +229,8 @@ impl Snapshots {
         *n += 1;
         // Jest numbers unnamed Snapshots from 1; a repeated name gets " 2", " 3"...
         let key = match (name, *n) {
-            (None, n) => format!("{base} {n}"),
             (Some(_), 1) => base,
-            (Some(_), n) => format!("{base} {n}"),
+            (_, n) => format!("{base} {n}"),
         };
         let file = sc.file.clone();
 
@@ -650,12 +649,10 @@ mod tests {
         assert!(s.inline(site.clone(), "b", None).is_err());
         let s = Snapshots::new(Update::New, "/nonexistent/media".into(), 0.0);
         assert_eq!(s.inline(site.clone(), "a", Some("a")), Ok(Outcome::Matched));
-        assert_eq!(
-            s.inline(site, "b", Some("a"))
-                .unwrap_err()
-                .contains("two different"),
-            true
-        );
+        assert!(s
+            .inline(site, "b", Some("a"))
+            .unwrap_err()
+            .contains("two different"));
     }
 
     #[test]

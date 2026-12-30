@@ -108,8 +108,7 @@ fn default_token_env() -> String {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotSettings {
-    /// Where screenshot images are stored, by hash. Until the hosted service
-    /// exists (H12) this is a local directory, ignored by git.
+    /// Where screenshot images are stored, by hash: a local directory, ignored by git.
     #[serde(default = "default_media")]
     pub media: PathBuf,
     /// Percent of pixels a screenshot may differ from its Baseline and still

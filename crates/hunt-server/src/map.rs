@@ -111,7 +111,7 @@ pub fn build(
         .filter(|r| r.branch == branch)
         .take(MAX_RUNS)
         .collect();
-    let mut nodes: BTreeMap<String, (String, Option<String>, StateNode)> = BTreeMap::new();
+    let mut nodes: BTreeMap<String, (String, StateNode)> = BTreeMap::new();
     let mut edges: BTreeMap<(String, String, String), Edge> = BTreeMap::new();
 
     for run in &used {
@@ -129,7 +129,6 @@ pub fn build(
                         .collect();
                     (
                         s.screen.clone(),
-                        s.state.clone(),
                         StateNode {
                             state: s.state.clone(),
                             key: s.key(),
@@ -182,7 +181,7 @@ pub fn build(
     }
 
     let mut screens: BTreeMap<String, ScreenNode> = BTreeMap::new();
-    for (name, _, state) in nodes.into_values() {
+    for (name, state) in nodes.into_values() {
         screens
             .entry(name.clone())
             .or_insert_with(|| ScreenNode {
@@ -227,7 +226,7 @@ fn node_ref(v: &Value) -> Option<String> {
 /// `edges[].{from,to,coverage}`. Anything else is ignored.
 fn annotate(
     map: &Value,
-    nodes: &mut BTreeMap<String, (String, Option<String>, StateNode)>,
+    nodes: &mut BTreeMap<String, (String, StateNode)>,
     edges: &mut BTreeMap<(String, String, String), Edge>,
 ) {
     for n in map
@@ -238,7 +237,7 @@ fn annotate(
     {
         let key = node_ref(n).or_else(|| n.get("id").and_then(Value::as_str).map(String::from));
         if let (Some(key), Some(cov)) = (key, n.get("coverage")) {
-            if let Some((_, _, node)) = nodes.get_mut(&key) {
+            if let Some((_, node)) = nodes.get_mut(&key) {
                 node.coverage = Some(cov.clone());
             }
         }

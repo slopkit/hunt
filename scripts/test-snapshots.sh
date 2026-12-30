@@ -33,5 +33,3 @@ SNAPSHOT_PLAN=paid expect 0 "Snapshots: 3 updated" -- -u
 grep -q '^      "plan": "paid",$' "$steps"
 SNAPSHOT_PLAN=paid expect 0 "Snapshots: 3 matched" -- --ci
 grep -q "Screens: 1 reached" <<<"$out"
-cat "$snap"
-sed -n '/inline Snapshot",/,$p' "$steps"
