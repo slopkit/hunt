@@ -47,7 +47,7 @@ in
     cargoLock = {
       lockFile = root + "/Cargo.lock";
       # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
-      outputHashes."slopkit-analytics-0.3.0" = "sha256-77sCr3NR+OmorebRAmqw7CURmoGWhohATam8jEdLOjM=";
+      outputHashes."slopkit-analytics-0.3.1" = "sha256-4BQd4jjBqKrv/FbV+tPV1hdH/SANthUTe1yLYdNQ9+k=";
       # The rev of slopkit-ui in crates/hunt-server/Cargo.toml.
       outputHashes."slopkit-ui-0.1.0" = "sha256-zY920UUDhWf5SFE8yppEDn6aQQyICpbYJhM2+YCFxaM=";
     };
