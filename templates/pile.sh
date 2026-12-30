@@ -4,6 +4,7 @@
 #
 # It leaves what the Thread shows in hunt-page/. The Check attaches that by
 # itself, also when it fails, so nothing here talks to Pile but for the binary.
+# What templates/changes.mjs reads for "What changed" is in .hunt/ci/.
 set -euo pipefail
 what="${1:-}"
 case "$what" in thread | main) ;; *) echo "Usage: pile.sh thread|main" >&2; exit 2 ;; esac
@@ -49,6 +50,10 @@ if [ -n "${HUNT_CI_SERVER_URL:-}" ] && ! grep -q '^\[server\]' hunt.toml; then
 fi
 [ -z "${HUNT_CI_SETUP:-}" ] || bash -euo pipefail -c "$HUNT_CI_SETUP"
 mkdir -p .hunt/ci
+rm -f .hunt/ci/{list.json,selection.txt,messages.ndjson,ended}
+trap 'touch .hunt/ci/ended' EXIT
+# All Scenarios, also those that a Thread does not run. The suite says itself what is wrong with it.
+hunt list --json >.hunt/ci/list.new && mv .hunt/ci/list.new .hunt/ci/list.json || true
 messages=.hunt/ci/messages.ndjson
 run=(--ci --workers "${HUNT_CI_WORKERS:-4}" --messages "$messages")
 note=""

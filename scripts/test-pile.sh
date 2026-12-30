@@ -63,6 +63,9 @@ expect() { # expect <code> <pattern> <description>
   ok "$3"
 }
 server=("HUNT_CI_SERVER_URL=$url" HUNT_CI_SERVER_PROJECT=shop "HUNT_TOKEN=$token")
+# What the Check says to Pile about it: `changes` in .pile/shared/hunt.toml.
+says() { (cd "$repo" && node "$root/templates/changes.mjs"); }
+told() { grep -qF -- "$1" <<<"$say" || { echo "$say"; fail "$2: no $1"; }; }
 
 check main PILE_BRANCH=main HUNT_CI_ENVIRONMENT=staging "${server[@]}"
 expect 0 "Run: $url/p/shop/runs/" "main: the whole suite, uploaded"
@@ -70,6 +73,20 @@ expect 0 "Run: $url/p/shop/runs/" "main: the whole suite, uploaded"
 grep -q "against staging" "$repo/hunt-page/hunt-2-passed.html" || fail "the page names the Environment"
 [ -z "$(find "$repo/hunt-page" -name '*.png')" ] || fail "no picture of what passed"
 ok "main: hunt-2-passed.html"
+say="$(says)"
+told 'Tests("Scenarios", 2, [Test("Signing up lands on the welcome Screen", "pass", ' "main: what there is"
+told 'Test("The pricing page", "pass", ' "main: what there is"
+picture="$(sed -n 's/.*Screen("pricing", "\([^"]*\)", \["The pricing page"\]).*/\1/p' <<<"$say")"
+[ -s "$repo/$picture" ] || { echo "$say"; fail "the picture of a Screen, as a path in the folder"; }
+ok "main: Pile hears of 2 Scenarios and their Screens"
+# While it runs, the messages end somewhere, and what has not run yet waits.
+(cd "$repo/.hunt/ci" && rm ended && lines="$(grep -n testCaseFinished messages.ndjson | head -n 1 | cut -d: -f1)" &&
+  head -n "$((lines + 1))" messages.ndjson | head -c -20 >half && mv half messages.ndjson)
+say="$(says)"
+told 'Test("Signing up lands on the welcome Screen", "pass", ' "a run that goes on"
+told 'Test("The pricing page", "wait", null, null)' "a run that goes on"
+! grep -q 'Screen("' <<<"$say" || fail "no Screens before the run is over"
+ok "a run that goes on: 1 passed, 1 waits"
 
 git -C "$repo" checkout -q -b thread/prices
 sed -i 's/<h1>Pricing/<h1>Prices/' "$repo/steps/app.ts"
@@ -84,6 +101,10 @@ grep -q "thread/prices at $(git -C "$repo" rev-parse --short=12 HEAD)" "$page" |
 grep -q 'src="data:image/png' "$page" || fail "the picture is in the page"
 [ -s "$repo/hunt-page/the-pricing-page-pricing.png" ] || { ls "$repo/hunt-page"; fail "the picture of the failed Scenario"; }
 ok "Thread: page with address, branch, commit and picture, and the picture as a file"
+say="$(says)"
+told 'Test("The pricing page", "fail", ' "Thread: what failed"
+grep -q 'Test("The pricing page", "fail", [0-9.]*, "[^"]' <<<"$say" || { echo "$say"; fail "why it failed"; }
+ok "Thread: Pile hears what failed, and why"
 curl -sSf -H "Authorization: Bearer $token" "$run_url" | grep -q "thread/prices" || fail "the service has Pile's branch"
 ok "Thread: the run at the service is on Pile's branch"
 
@@ -97,9 +118,19 @@ git -C "$repo" checkout -q -- steps
 expect 0 "selected: 1 of 2 Scenarios" "Thread: a README change runs @smoke only"
 [ -s "$repo/hunt-page/hunt-1-passed.html" ] || { ls "$repo/hunt-page"; fail "a page without a service and without Screens"; }
 ok "Thread: a page also without a service and without Screens"
+say="$(says)"
+told 'Tests("Scenarios", 2, [Test("Signing up lands on the welcome Screen", "pass", ' "Thread: 1 of 2"
+! grep -q "The pricing page" <<<"$say" || fail "a Scenario that was not selected is not named"
+ok "Thread: Pile hears of the one that ran, and that there are 2"
 check thread PILE_BRANCH=thread/words "PILE_BASE=$base" "HUNT_CI_SMOKE_TAGS=@none"
 expect 0 "nothing selected" "Thread: nothing to run is no failure"
 [ ! -e "$repo/hunt-page" ] || fail "no page when nothing ran"
+say="$(says)"
+told 'Tests("Scenarios", 2, [])' "Thread: nothing ran"
+ok "Thread: Pile hears that nothing had to run"
+rm -r "$repo/.hunt/ci"
+! say="$(says 2>&1)" && grep -q "did not get as far" <<<"$say" || fail "a suite that did not start is said"
+ok "a suite that did not start is no empty suite"
 
 # The release comes from Pile's packages when no `hunt` is there.
 mkdir -p "$work/pkg/pkg/acme/files/hunt/9.9.9"
