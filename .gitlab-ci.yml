@@ -92,6 +92,17 @@ test:
     - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt .#hunt-sdk
     - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#devenv -c devenv shell -- cargo test --locked
 
+# The Rig layer in rig/, built with Rig's nixpkgs, which is not the one of
+# flake.nix. Other workspaces take it from this repository (README.md).
+rig:check:
+  stage: test
+  needs: []
+  tags: [nix]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - nix --extra-experimental-features 'nix-command flakes' build --no-link --print-build-logs ./rig#checks.x86_64-linux.hunt-layer
+
 # Deploy the hosted service only when its image or settings change, or when a
 # pipeline on main is run with HUNT_SERVER_DEPLOY=1 (`glab ci run -b main
 # --variables HUNT_SERVER_DEPLOY:1`). `changes:` compares with the previous push

@@ -1,6 +1,6 @@
 # The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
-# other repos (the Rig `hunt` layer) can build them from a checkout of this one
-# without evaluating its flake.
+# the Rig layer (rig/layers/hunt) and other repos can build them without
+# evaluating this repository's flake.
 {
   lib,
   rustPlatform,
