@@ -53,6 +53,9 @@ pub struct ScenarioOutcome {
     pub scenario: ScenarioRun,
     pub trace_id: String,
     pub steps: Vec<StepOutcome>,
+    /// What an `After` hook threw when there is no Step to carry it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_error: Option<StepError>,
     pub logs: Vec<LogLine>,
     /// Wall-clock start, in milliseconds since the Unix epoch.
     pub started_ms: u64,
@@ -81,7 +84,7 @@ pub struct StepOutcome {
 impl ScenarioOutcome {
     pub fn status(&self) -> StepStatus {
         let worst = |s: StepStatus| self.steps.iter().any(|o| o.status == s);
-        if worst(StepStatus::Failed) {
+        if self.hook_error.is_some() || worst(StepStatus::Failed) {
             StepStatus::Failed
         } else if worst(StepStatus::Ambiguous) {
             StepStatus::Ambiguous
@@ -203,11 +206,12 @@ pub async fn run_scenario(
             step_timeout,
         )
         .await;
+    let mut hook_error = None;
     if let Err(e) = end {
         if !blocked {
             services.failed(&scenario.id).await;
         }
-        fail_last(&mut steps, &scenario.id, &e.to_string());
+        hook_error = fail_last(&mut steps, &scenario.id, &e.to_string());
     }
     services.scenario_ended(&scenario.id).await;
 
@@ -215,6 +219,7 @@ pub async fn run_scenario(
         scenario: scenario.clone(),
         trace_id,
         steps,
+        hook_error,
         logs: services.take_logs(&scenario.id),
         started_ms,
         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -223,18 +228,22 @@ pub async fn run_scenario(
 }
 
 /// An `After` hook that fails, fails its Scenario. Reports know Steps only, so
-/// the last Step carries it, unless the Scenario failed already.
-fn fail_last(steps: &mut [StepOutcome], scenario: &str, why: &str) {
+/// the last Step carries it, unless the Scenario failed already. The error comes
+/// back when there is no Step at all.
+fn fail_last(steps: &mut [StepOutcome], scenario: &str, why: &str) -> Option<StepError> {
+    let error = StepError {
+        message: format!("After hook: {why}"),
+        stack: None,
+    };
     match steps.last_mut() {
+        None => return Some(error),
         Some(last) if last.status == StepStatus::Passed => {
             last.status = StepStatus::Failed;
-            last.error = Some(StepError {
-                message: format!("After hook: {why}"),
-                stack: None,
-            });
+            last.error = Some(error);
         }
-        _ => eprintln!("hunt: an After hook failed for {scenario}: {why}"),
+        Some(_) => eprintln!("hunt: an After hook failed for {scenario}: {why}"),
     }
+    None
 }
 
 enum Gate {

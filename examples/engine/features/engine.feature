@@ -17,7 +17,11 @@ Feature: Reaching the engine behind the browser API
     Given a page made of web components
     Then the Screen is kept without a Snapshot
     And a mask hides what is in a shadow root, and gives it back
+    And a mask gives an element back with everything inside it
 
   @broken
   Scenario: An After hook that fails
     Given a page made of web components
+
+  @broken
+  Scenario: An After hook that fails when there is no Step

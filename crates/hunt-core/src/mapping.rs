@@ -549,6 +549,7 @@ mod tests {
                 .collect(),
             scenario,
             trace_id: "t".into(),
+            hook_error: None,
             logs: vec![],
             started_ms: 0,
             duration_ms: 0.0,

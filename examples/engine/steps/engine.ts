@@ -89,6 +89,18 @@ Then("a mask hides what is in a shadow root, and gives it back", async (ctx) => 
   assert.deepEqual(await kept(["time"]), masked, "what is hidden changes no pixel");
 });
 
+Then("a mask gives an element back with everything inside it", async (ctx) => {
+  await ctx.browser.eval(`void document.body.insertAdjacentHTML("beforeend",
+    "<button id=save><svg width=8 height=8></svg> <b>Save</b></button>")`);
+  await ctx.browser.eval("void (document.querySelector('#save b').onclick = () => { document.title = 'saved'; })");
+  const html = () => ctx.browser.eval<string>("document.querySelector('#save').innerHTML");
+  const before = await html();
+  // The second selector matches inside what the first one hides.
+  await ctx.screen("Masked button", undefined, { compare: false, mask: ["#save", "#save b"] });
+  assert.equal(await html(), before);
+  assert.equal(await ctx.browser.eval("document.querySelector('#save b').click(), document.title"), "saved");
+});
+
 After((ctx) => {
   state(ctx).server?.close();
   if (ctx.scenario.tags.some((t) => t.replace("@", "") === "broken")) assert.fail("the hook found something");
