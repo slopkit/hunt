@@ -541,7 +541,9 @@ impl Browser {
 
     /// Replaces the text of `mask` selectors with a fixed placeholder on a
     /// grey box (or restores it), so values that change every run (emails,
-    /// dates) change neither the pixels nor the layout of the screenshot.
+    /// dates) change neither the pixels nor the layout of the screenshot. The
+    /// element keeps its child nodes in a property of its own meanwhile, so it
+    /// gets back the very same ones, with their listeners.
     async fn set_mask(&self, session: &str, mask: &[String], on: bool) -> Result<(), RpcError> {
         if mask.is_empty() {
             return Ok(());
@@ -554,16 +556,18 @@ impl Browser {
         let js = if on {
             format!(
                 "(() => {{ {all} for (const e of all(document, {selector})) {{ \
-                 if (e.hasAttribute('data-hunt-mask')) continue; \
+                 if (!e.isConnected || e.hasAttribute('data-hunt-mask')) continue; \
                  e.setAttribute('data-hunt-mask', e.textContent); \
                  e.setAttribute('data-hunt-mask-style', e.getAttribute('style') ?? ''); \
+                 e.huntMasked = [...e.childNodes]; \
                  e.textContent = '••••••'; \
                  e.style.background = '#808080'; e.style.color = '#808080'; }} return true; }})()"
             )
         } else {
             format!(
                 "(() => {{ {all} for (const e of all(document, '[data-hunt-mask]')) {{ \
-                 e.textContent = e.getAttribute('data-hunt-mask'); \
+                 e.replaceChildren(...(e.huntMasked ?? [e.getAttribute('data-hunt-mask')])); \
+                 delete e.huntMasked; \
                  const st = e.getAttribute('data-hunt-mask-style'); \
                  if (st) e.setAttribute('style', st); else e.removeAttribute('style'); \
                  e.removeAttribute('data-hunt-mask'); e.removeAttribute('data-hunt-mask-style'); }} return true; }})()"
