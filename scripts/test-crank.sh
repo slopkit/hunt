@@ -72,6 +72,8 @@ plays() {
 }
 
 plays all "$url/p/shop/runs/" '{"passed":2,"failed":0}' "the whole suite, uploaded"
+ls "$work"/data/projects/shop/runs/*/messages.ndjson >/dev/null 2>&1 || { echo "FAIL: the run at the Hosted Service has no results of Scenarios"; exit 1; }
+ok "the results of the Scenarios are there too"
 sed -i 's/<h1>Pricing/<h1>Prices/' steps/app.ts
 git commit -qam Rename
 plays change "1 of 2 Scenarios failed" no "a change that breaks a Screen"

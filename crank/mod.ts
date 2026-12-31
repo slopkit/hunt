@@ -112,7 +112,7 @@ exec ${hunt} run "$@"`) {
     // The result is that of the Scenarios, whatever becomes of the rest.
     let there = "";
     if (tests.length > 0 && (await attempt`[ -n "$HUNT_TOKEN" ] && grep -q '^\[server\]' ${folder}/hunt.toml`).code === 0) {
-      const { code, out } = await attempt`cd ${folder} && set -- && { [ -z ${environment} ] || set -- --environment ${environment}; } && ${hunt} upload --json "$@"`;
+      const { code, out } = await attempt`cd ${folder} && set -- --messages .hunt/ci/messages.ndjson && { [ -z ${environment} ] || set -- "$@" --environment ${environment}; } && ${hunt} upload --json "$@"`;
       if (code === 0) show.note("At the Hosted Service", there = JSON.parse(out.split("\n").at(-1)!).runUrl);
       else console.log("The run could not be uploaded to the Hosted Service");
     }
