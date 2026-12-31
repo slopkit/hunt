@@ -1,0 +1,202 @@
+{
+  "nodes": {
+    "agent-browser": {
+      "locked": {
+        "dir": "layers/agent-browser",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/agent-browser",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "chromium": {
+      "locked": {
+        "dir": "layers/chromium",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/chromium",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "decoy": {
+      "locked": {
+        "dir": "rig/layers/decoy",
+        "lastModified": 1798663314,
+        "narHash": "sha256-CqVg5hw+gATYt17ZP0FZZ91Hf8nW0GSo7NdQEi6W0QA=",
+        "rev": "300f8aea697b30f8fd49da2ae8efc6b2486a6f96",
+        "revCount": 64,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/decoy",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/decoy",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/decoy"
+      }
+    },
+    "git": {
+      "locked": {
+        "dir": "layers/git",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/git",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "jetlag": {
+      "locked": {
+        "dir": "rig/layers/jetlag",
+        "lastModified": 1798663549,
+        "narHash": "sha256-IfRo5xGwtOr6xOFs8qhP4KYXf0JXuyDci6tjvrF0UZQ=",
+        "rev": "9f1bb1c2a89a83b62c8ac1d1acbbd84585bcc6f2",
+        "revCount": 67,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/jetlag",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/jetlag",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/jetlag"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "node": {
+      "locked": {
+        "dir": "layers/node",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/node",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "rig": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "root": {
+      "inputs": {
+        "agent-browser": "agent-browser",
+        "chromium": "chromium",
+        "decoy": "decoy",
+        "git": "git",
+        "jetlag": "jetlag",
+        "nixpkgs": [
+          "rig",
+          "nixpkgs"
+        ],
+        "node": "node",
+        "rig": "rig",
+        "secret-guard": "secret-guard",
+        "shell": "shell"
+      }
+    },
+    "secret-guard": {
+      "locked": {
+        "dir": "layers/secret-guard",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/secret-guard",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
+    "shell": {
+      "locked": {
+        "dir": "layers/shell",
+        "lastModified": 1798655429,
+        "narHash": "sha256-iYaRp5JP43VgcxLP3hvlBK95S2fcV920rQf4DrYPIqM=",
+        "ref": "main",
+        "rev": "84641ba784c75c1aaf0345789825a2af1bb7f592",
+        "revCount": 2385,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "dir": "layers/shell",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
