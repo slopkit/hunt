@@ -33,6 +33,7 @@ let
     "gitlab-pipelines"
     "gitlab-provider"
     "gitlab-provider-website"
+    "heckle"
     "hoard-website"
     "hunt"
     "hunt-demo"
