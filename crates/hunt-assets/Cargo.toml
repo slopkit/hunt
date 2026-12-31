@@ -3,6 +3,7 @@ name = "hunt-assets"
 version = "0.7.0"
 edition = "2024"
 description = "Writes the asset bundle for a Hunt binary: the pages' stylesheets, scripts and fonts, next to the binary."
+license.workspace = true
 
 [dependencies]
 topcoat-asset = { version = "0.12.1", features = ["bundler"] }
