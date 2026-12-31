@@ -6,6 +6,9 @@
 # HUNT_TOKEN) and one read-only token for people browsing
 # (HUNT_SERVER_VIEWER_TOKEN, used as /p/<project>/?token=...). A project not in
 # this list gets 401: add it here when it gets a Hunt suite.
+#
+# A repository in Pile has a write token of its own in `own`: the code of all its
+# Threads can read that token, so it must not open the other projects.
 { variables, ... }:
 let
   projects = [
@@ -66,7 +69,11 @@ let
     "stalker-website"
     "ui"
   ];
-  pairs = token: builtins.concatStringsSep "," (map (p: "${p}=${token}") projects);
+  own = {
+    solomon = variables.HUNT_SERVER_SOLOMON_TOKEN;
+  };
+  shared = token: map (p: "${p}=${token}") projects;
+  join = builtins.concatStringsSep ",";
 in
 {
   app = {
@@ -74,8 +81,14 @@ in
     type = "dockerfile";
     domain = "hunt-server.slopkit.dev";
     env = {
-      HUNT_SERVER_PROJECTS = pairs variables.HUNT_SERVER_TOKEN;
-      HUNT_SERVER_VIEWERS = pairs variables.HUNT_SERVER_VIEWER_TOKEN;
+      HUNT_SERVER_PROJECTS = join (
+        shared variables.HUNT_SERVER_TOKEN
+        ++ builtins.attrValues (builtins.mapAttrs (p: t: "${p}=${t}") own)
+      );
+      HUNT_SERVER_VIEWERS = join (
+        shared variables.HUNT_SERVER_VIEWER_TOKEN
+        ++ map (p: "${p}=${variables.HUNT_SERVER_VIEWER_TOKEN}") (builtins.attrNames own)
+      );
     };
     # Media is only ever added (docs/hosted.md): screenshots of every run.
     storage = {

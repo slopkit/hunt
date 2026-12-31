@@ -40,7 +40,7 @@ Each release (tag `X.Y.Z`) publishes:
 
 ## Install with Nix
 
-`flake.nix` builds the CLI and the SDK (`nix/package.nix` is also `callPackage`-able, which the Rig `hunt` layer uses):
+`flake.nix` builds the CLI and the SDK (`nix/package.nix` is also `callPackage`-able):
 
 ```console
 $ nix build .#hunt        # result/bin/hunt
@@ -48,6 +48,12 @@ $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its depe
 ```
 
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
+
+[`rig/`](rig/flake.nix) is a [Rig](https://rig.slopkit.dev/) workspace with the layer `hunt` (the CLI, the SDK at `$HUNT_SDK`, node, bun, a browser and the `hunt` skill) and an agent that writes and runs Hunt suites. The layer builds from the revision it is read from. Another workspace takes it as a flake input, with Rig's layers `node`, `agent-browser` and `chromium` beside it:
+
+```nix
+inputs.hunt.url = "git+https://gitlab.techtailors.net/slopkit/hunt?ref=main&dir=rig/layers/hunt";
+```
 
 ## Telemetry
 

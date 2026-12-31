@@ -1,6 +1,6 @@
 # The `hunt` CLI and the @slopkit/hunt SDK. `callPackage`-able on its own, so
-# other repos (the Rig `hunt` layer) can build them from a checkout of this one
-# without evaluating its flake.
+# the Rig layer (rig/layers/hunt) and other repos can build them without
+# evaluating this repository's flake.
 {
   lib,
   rustPlatform,
@@ -47,7 +47,7 @@ in
     cargoLock = {
       lockFile = root + "/Cargo.lock";
       # Git dependencies: update the hash when the `rev` in crates/hunt-cli/Cargo.toml changes.
-      outputHashes."slopkit-analytics-0.3.0" = "sha256-77sCr3NR+OmorebRAmqw7CURmoGWhohATam8jEdLOjM=";
+      outputHashes."slopkit-analytics-0.3.1" = "sha256-4BQd4jjBqKrv/FbV+tPV1hdH/SANthUTe1yLYdNQ9+k=";
       # The rev of slopkit-ui in crates/hunt-server/Cargo.toml.
       outputHashes."slopkit-ui-0.1.0" = "sha256-zY920UUDhWf5SFE8yppEDn6aQQyICpbYJhM2+YCFxaM=";
     };

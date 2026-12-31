@@ -32,6 +32,7 @@ Put it behind TLS. Back up the data directory (media is only ever added; Scenari
 
 - Projects are listed in `deploy/hunt-server/deploy.nix`, one per repository with a Hunt suite, named after the repository (`demos/api` is `demos-api`). A project missing from the list gets 401.
 - Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse them all from `https://hunt-server.slopkit.dev/?token=<viewer token>`, or one at `/p/<project>/?token=<viewer token>`.
+- A repository in [Pile](https://code.slopkit.dev) has a write token of its own, listed in `own` in `deploy.nix`, because the code of all its Threads can read it. Solomon's is the CI variable `HUNT_SERVER_SOLOMON_TOKEN` here and the secret `HUNT_TOKEN` there. The read-only token is the shared one.
 
 ## Connect a product
 
