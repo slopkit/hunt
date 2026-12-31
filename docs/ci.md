@@ -136,44 +136,34 @@ Unknown ids are ignored, `always` Scenarios cannot be removed, and a failing com
 
 ## Hunt in Pile
 
-`.pile/shared/hunt.toml` is the same for a repository in Pile, as two Checks. `scripts/test-pile.sh` runs their script against a local Hosted Service.
+[`crank/`](../crank/mod.ts) is the package `@slopkit/hunt`, a step for [Crank](https://code.slopkit.dev/slopkit/crank) Workflows. Pile runs those for each Thread and after each Landing, and `crank run` runs them on your machine. `scripts/test-crank.sh` plays it against a local Hosted Service.
 
-| Check | Runs | Does |
-|---|---|---|
-| `hunt/thread` | in every Thread | `hunt select` from what the Thread changed, `hunt run --ci` on the Selection plus `@smoke`, upload when there is a Hosted Service |
-| `hunt/main` | on the default branch and on schedules | the full suite, then upload |
+```ts
+// .pile/main.ts, after `crank add @slopkit/hunt`
+import { nix } from "@slopkit/crank";
+import { main } from "@slopkit/crank/pile";
+import { scenarios } from "@slopkit/hunt";
+import { secrets } from "./org.ts";
 
-```toml
-# .pile/checks.toml
-[use.hunt]
-from = "hunt"                 # this repository in your Organisation
-version = "X.Y.Z"             # a release of Hunt
-file = "hunt"
+const suite = { in: nix("nodejs_26", "chromium", "agent-browser", "ffmpeg", "dejavu_fonts"), env: [secrets.HUNT_TOKEN], alone: "staging" } as const;
+const place = { setup: "npm ci", version: "stable", url: "https://staging.example.com", environment: "staging" };
 
-[use.hunt.with]
-setup = "npm ci"
-environment_url = "https://staging.example.com"
-environment_name = "staging"
-server_url = "https://hunt.example.com"    # or [server] in hunt.toml
-server_project = "shop"
-secrets = ["HUNT_TOKEN"]                   # in secretspec.toml too
+export default main({
+  before: { hunt: scenarios({ ...place, affected: true }, suite) },
+  after: (landed) => landed.step({ hunt: scenarios(place, suite) }),
+});
 ```
 
-To test each Thread on its own preview, make one first and name it: `after = "push/preview"`, `thread_url = "$PILE_OUTPUT_PUSH_PREVIEW_URL"` with the shared Check of Push.
+`crank steps @slopkit/hunt` lists the inputs with their defaults.
 
-**What the Thread shows.** Each run leaves a [Run Page](../CONTEXT.md) as an Artifact, also when it fails: `hunt-12-passed.html`, or `hunt-1-of-12-failed.html` with the Steps, the error and the Screens of every failed Scenario, and the last Screen of each as a picture beside it (10 at most). The page links to the run at the Hosted Service, which has the videos; they are kept [nowhere else](adr/2026-12-22-scenario-videos-server-only-adr.md). `hunt page` writes the same page from any run. A `mask` hides in it what it hides in the screenshots.
-
-**What changed.** Both Checks also say to Pile which Scenarios and Screens there are ([`templates/changes.mjs`](../templates/changes.mjs)), every 5 seconds while the suite runs. Pile compares that with the default branch and shows in the Thread what fails now, what is new and which Screens look different. A Scenario that the Selection left out keeps the result of the version it last ran for. It needs `node` in `packages`, and a Pile that knows `changes` in a Check (its docs/checks.md). A Scenario or a Screen is known by its name: with another name it is a new one.
-
-**What to know**
-
-- The inputs and their defaults are at the top of [the file](../.pile/shared/hunt.toml).
-- The binary is the file package `hunt` of your Organisation, `hunt-linux-amd64`, at the version in `[use]` or `hunt_version`. Or put a `hunt` from Nix into `packages`.
-- `packages` gives Node.js, Chromium, agent-browser, ffmpeg and a font. A container has no fonts of its own, and Chromium stops at the first text it cannot draw. Add fonts for other scripts, such as `noto-fonts-cjk-sans`, or their text is missing on the screenshots.
-- Screenshots depend on the fonts, so write the Baseline with the fonts that the Checks have.
-- Every Thread can read a secret that it uses. Give `HUNT_TOKEN` rights for this one project only.
-- Runs wait for each other, as `one_at_a_time` says, because they share an Environment.
-- There is no Check for a Mapping Run yet. An index that a run on the default branch uploaded is used.
+- **Only what a change can affect.** With `affected: true` the step asks [`hunt select`](#hunt-select) first, and always plays what `always` names (`@smoke`). In Pile the change is that of the Thread. Elsewhere it is what `HEAD` has and the default branch of `origin` has not.
+- **What people see.** Each Scenario as it ends, how many the suite has, and the Screens. Pile compares both with the default branch: what fails now, what is new and which Screens look different. A Scenario or a Screen is known by its name: with another name it is a new one. When something fails, the [Run Page](../CONTEXT.md) is there too, with the Steps, the error and the Screens. `hunt page` writes the same page from any run.
+- **The Hosted Service.** With `[server]` in `hunt.toml` and `HUNT_TOKEN` in `env`, the run is uploaded, and the step links to it. It has the videos; they are kept [nowhere else](adr/2026-12-22-scenario-videos-server-only-adr.md). Every Thread can read a secret that it uses, so give `HUNT_TOKEN` rights for this one project only.
+- **A judge can decide.** With `strict: false` a failed Scenario does not fail the step. It returns `{ passed, failed }`, and a judge says what that means: `.judge((r) => r.failed === 0 || no("…"))`.
+- **On the preview of a Thread.** Give `url` the address of an earlier step: `line().step({ site: preview({ … }) }).with((before) => ({ hunt: scenarios({ url: before.site.url }) }))`.
+- **Where Hunt comes from.** `version` fetches a release or a channel. Without it the `hunt` on the `PATH` plays, such as one from a Nix shell.
+- **Fonts.** A container has none of its own, and Chromium stops at the first text it cannot draw. The step finds those among the Nix packages. Add fonts for other scripts, such as `noto-fonts-cjk-sans`, or their text is missing on the screenshots. Screenshots depend on the fonts, so write the Baseline with those that the step has.
+- There is no step for a Mapping Run yet. An index that a run on the default branch uploaded is used.
 
 ## Not covered
 
