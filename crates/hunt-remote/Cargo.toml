@@ -3,6 +3,7 @@ name = "hunt-remote"
 version = "0.7.0"
 edition = "2024"
 description = "Client for the Hunt hosted service: media sync and run upload."
+license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"

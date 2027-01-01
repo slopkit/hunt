@@ -3,6 +3,7 @@ name = "hunt-server"
 version = "0.7.0"
 edition = "2024"
 description = "The Hunt hosted service: run upload, media storage, Experience Map, Run Overview image."
+license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"

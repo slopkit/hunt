@@ -3,6 +3,7 @@ name = "hunt-terminal"
 version = "0.7.0"
 edition = "2024"
 description = "Hunt's Tapes: VHS-driven command-line tests, asciinema Recordings and Aligned Comparisons"
+license.workspace = true
 
 [dependencies]
 hunt-view = { version = "0.7.0", path = "../hunt-view" }

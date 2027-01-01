@@ -3,12 +3,18 @@
 # evaluating this repository's flake.
 {
   lib,
-  rustPlatform,
+  buildPackages,
+  makeRustPlatform,
   buildNpmPackage,
   jq,
   nodejs_26,
 }:
 let
+  rust = import ./rust.nix buildPackages;
+  rustPlatform = makeRustPlatform {
+    cargo = rust;
+    rustc = rust;
+  };
   root = ../.;
   # The Rust workspace only; examples, docs and scripts are not build inputs.
   rustSrc = lib.fileset.toSource {
