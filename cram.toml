@@ -1,7 +1,8 @@
 # cram release manifest. On a tag, the slopkit/cram/release component packs the
 # flake output `.#hunt-slim` into one self-extracting binary (no Nix needed on the
 # target) and uploads it as packages/generic/hunt/<version>/hunt-linux-amd64.
-# `.#hunt-slim` is `.#hunt` with only the shared libraries it loads
+# `.#hunt-slim` is `.#hunt` without the pages' assets, which `hunt serve` fetches
+# (nix/assets-on-demand.nix), and with only the shared libraries it loads
 # (nix/slim-closure.nix); the binary is dynamically linked, so not `relocatable`.
 # `version` is the source of truth: a release is `cram bump` (the manual `cram:bump` job),
 # which rewrites it and every file in `version_files` together and tags the commit.

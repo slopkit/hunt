@@ -23,5 +23,6 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-29](./2026-12-29-run-page-in-pile-adr.md) | In Pile a run leaves a Run Page as an Artifact and says nothing in the Thread |
 | [2026-12-30](./2026-12-30-release-closure-adr.md) | The release stays a glibc build and ships only the shared libraries it loads |
 | [2027-01-01](./2027-01-01-release-profile-adr.md) | The release is optimized as one unit (`lto`, one codegen unit) |
+| [2027-01-01](./2027-01-01-assets-on-demand-adr.md) | `hunt serve` fetches the pages' assets on first use |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.

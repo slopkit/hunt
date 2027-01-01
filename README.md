@@ -35,6 +35,7 @@ Early. Implemented so far (see `PLAN.md` in the stack):
 Each release (tag `X.Y.Z`) publishes:
 
 - `hunt-linux-amd64`, a [cram](https://gitlab.techtailors.net/slopkit/cram) self-extracting binary that runs on any x86-64 Linux without Nix: `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/X.Y.Z/hunt-linux-amd64`. It checks HTTPS certificates (hosted service, Postgres data sources, telemetry) against the system's CA bundle, so the machine needs one (`ca-certificates` on Debian or Alpine, `cacert` in a Nix image; `SSL_CERT_FILE` points elsewhere).
+- `hunt-assets-<sha256>.tar.gz` beside it: the stylesheets, scripts and fonts of `hunt serve`'s pages. `hunt serve` fetches this file (0.7 MB) the first time it starts and keeps it ([docs/hosted.md](docs/hosted.md#the-pages-assets)). No other command needs it.
 - `@slopkit/hunt` (the Step SDK) to this project's npm registry (see [docs/ci.md](docs/ci.md) for the `.npmrc` line).
 - The `hunt` CI/CD component in the catalog: `$CI_SERVER_FQDN/slopkit/hunt/hunt@X.Y.Z`.
 
@@ -47,7 +48,7 @@ $ nix build .#hunt        # result/bin/hunt
 $ nix build .#hunt-sdk    # result/lib/node_modules/@slopkit/hunt, with its dependencies
 ```
 
-`.#hunt-slim` is what a release packs: the same binary and assets with only the shared libraries the binary loads ([ADR](docs/adr/2026-12-30-release-closure-adr.md)).
+`.#hunt` has the assets of `hunt serve`'s pages in `bin/assets` and fetches nothing. `.#hunt-slim` is what a release packs: the same binary without them ([ADR](docs/adr/2027-01-01-assets-on-demand-adr.md)) and with only the shared libraries it loads ([ADR](docs/adr/2026-12-30-release-closure-adr.md)).
 
 A product links the SDK into its `node_modules/@slopkit/hunt` (or installs `@slopkit/hunt` from npm) so the default Step Host path resolves.
 
@@ -89,7 +90,7 @@ A release is one manual pipeline run; nothing is edited by hand.
 
 It commits the result as `hunt X.Y.Z`, tags that commit `X.Y.Z` and pushes both to `main` with the `CRAM_PUSH_TOKEN` CI variable (a protected, masked project access token named `cram-bump`, role Maintainer, scope `write_repository`, expires 2027-12-01; create a new one before then). If any listed file does not carry the current version, the bump writes nothing and the job lists the offenders.
 
-The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check hunt --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds the `hunt` binary, signs it with the group's `CRAM_RELEASE_KEY` and publishes both, `npm:publish` pushes `@slopkit/hunt` to the npm registry (once `cram:release` has passed its check; it skips a version that is already published) and `catalog:release` creates the GitLab Release that publishes `templates/` to the CI/CD Catalog. `nix/package.nix` strips the project's own version from `packages/hunt/package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change.
+The tag pipeline then releases `X.Y.Z`: `assets:publish` uploads the pages' assets and lets the binary fetch them, and then `cram:release` first runs `cram version check hunt --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds the `hunt` binary, signs it with the group's `CRAM_RELEASE_KEY` and publishes both, `npm:publish` pushes `@slopkit/hunt` to the npm registry (once `cram:release` has passed its check; it skips a version that is already published) and `catalog:release` creates the GitLab Release that publishes `templates/` to the CI/CD Catalog. `assets:check` lets the published binary fetch them once more. `nix/package.nix` strips the project's own version from `packages/hunt/package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change.
 
 To add a file that carries the release version, list it in `version_files` in [`cram.toml`](cram.toml). To check locally: `cram bump hunt patch` then `git diff`, and `cram version check hunt`.
 

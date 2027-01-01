@@ -14,7 +14,10 @@ RUN curl -fsSL -o /usr/local/bin/hunt \
       "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/${HUNT_VERSION}/hunt-linux-amd64" \
   && chmod 0755 /usr/local/bin/hunt \
   # cram unpacks into $HOME on first start; do it here so the pod starts fast.
-  && hunt --version
+  && hunt --version \
+  # Releases after 0.7.0 fetch the pages' assets into $HOME the first time; do
+  # that here too, so the pod needs no network. 0.7.0 brings its own.
+  && if hunt serve --help | grep -q -e --fetch-assets; then hunt serve --fetch-assets; fi
 
 ENV HUNT_SERVER_LISTEN=0.0.0.0:80 \
     HUNT_SERVER_DATA=/data \

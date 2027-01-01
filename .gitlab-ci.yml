@@ -4,6 +4,7 @@
 #   with CRAM_PUSH_TOKEN (README: Releasing).
 # - Merge requests and main: build the Nix packages and run the Rust tests.
 # - A tag `X.Y.Z` releases X.Y.Z:
+#     assets:publish  the pages' assets that this binary fetches (packages/generic/hunt/X.Y.Z/hunt-assets-<sha256>.tar.gz)
 #     cram:release    the `hunt` binary (packages/generic/hunt/X.Y.Z/hunt-linux-amd64)
 #     cram:npm-publish the @slopkit/hunt SDK to this project's npm registry
 #     cram:gitlab-release a GitLab Release, which publishes templates/ to the CI/CD Catalog
@@ -91,9 +92,48 @@ test:
   script:
     - set -euo pipefail
     - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt .#hunt-sdk
-    # What a release packs, and `hunt --version` from it with nothing else in the store.
-    - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt-slim .#checks.x86_64-linux.hunt-slim-starts
+    # What a release packs, `hunt --version` from it with nothing else in the
+    # store, and that it takes the assets published with it.
+    - nix --extra-experimental-features 'nix-command flakes' build --no-link .#hunt-slim .#checks.x86_64-linux.hunt-slim-starts .#checks.x86_64-linux.hunt-slim-assets
     - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#devenv -c devenv shell -- cargo test --locked
+
+# The pages' assets of a release, which its `hunt serve` fetches by version and
+# hash. In the stage before `cram:release`, so the file is there before anybody
+# can have the binary that asks for it. What `cram:release` packs then fetches
+# the file from the registry; if anything here fails, nothing is released.
+assets:publish:
+  stage: test
+  needs: []
+  tags: [nix]
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - set -euo pipefail
+    - hunt="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#hunt-slim)/bin/hunt"
+    - dir="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#hunt-assets-bundle)"
+    - file="$(basename "$dir"/*)"
+    # The binary asks for the file under its own version.
+    - if [ "$("$hunt" --version)" != "hunt $CI_COMMIT_TAG" ]; then echo "the tag is $CI_COMMIT_TAG, the binary is $("$hunt" --version)" >&2; exit 1; fi
+    - 'curl -fsS --retry 3 --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$dir/$file" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/hunt/$CI_COMMIT_TAG/$file"'
+    - home="$(mktemp -d)"
+    - trap 'rm -rf "$home"' EXIT
+    - HOME="$home" XDG_DATA_HOME="$home/data" "$hunt" serve --fetch-assets
+
+# The published binary fetches the published assets, as a user's first `hunt serve` does.
+assets:check:
+  stage: release
+  needs: [cram:release]
+  tags: [nix]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - set -euo pipefail
+    - home="$(mktemp -d)"
+    - trap 'rm -rf "$home"' EXIT
+    - curl -fsS --retry 3 -o "$home/hunt" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/hunt/$CI_COMMIT_TAG/hunt-linux-amd64"
+    - chmod +x "$home/hunt"
+    - HOME="$home" XDG_DATA_HOME="$home/data" "$home/hunt" serve --fetch-assets
 
 # The Rig layer in rig/, built with Rig's nixpkgs, which is not the one of
 # flake.nix. Other workspaces take it from this repository (README.md).
