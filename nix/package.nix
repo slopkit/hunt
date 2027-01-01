@@ -55,6 +55,9 @@ in
       "--package"
       "hunt-cli"
     ];
+    # Relative relocations in the packed form (DT_RELR). The loader has to know
+    # the form; glibc does since 2.36, and a release carries its own.
+    env.RUSTFLAGS = "-C link-arg=-Wl,-z,pack-relative-relocs";
     # `hunt serve` loads its pages' assets from bin/assets. The bundler reads
     # the source paths the binary records, so it runs here, where they exist.
     postInstall = ''
