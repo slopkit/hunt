@@ -139,7 +139,7 @@ impl Symbols {
     fn of_owners(&self, path: &str, owners: Vec<Owner>, runs: Runs, new: bool) -> Option<BTreeSet<usize>> {
         if let [Owner::Name(name), ..] = owners.as_slice()
             && new
-            && self.uses(name)?.is_empty()
+            && self.uses(name).is_some_and(|all| all.is_empty())
         {
             return Some(BTreeSet::new());
         }
@@ -151,17 +151,32 @@ impl Symbols {
 
     /// Who runs code that has one of the names, from the first one that anybody has, and how many places that is.
     fn followed(&self, path: &str, owners: Vec<Owner>, runs: Runs, seen: &mut BTreeSet<Name>) -> Option<Found> {
+        let mut unclear = false;
+        let mut column: Option<Found> = None;
         for owner in owners {
-            let (found, places) = match owner {
-                Owner::Nothing => return Some((BTreeSet::new(), 1)),
-                Owner::Load => (runs(path, 0).unwrap_or_default(), 1),
-                Owner::Name(name) => self.of_name(&name, runs, seen)?,
+            let sql = matches!(owner, Owner::Name((Kind::Sql, _)));
+            // A query that has the table, or the column: the fewer of the two.
+            if !sql && column.is_some() {
+                return column;
+            }
+            let found = match owner {
+                Owner::Nothing => Some((BTreeSet::new(), 1)),
+                Owner::Load => Some((runs(path, 0).unwrap_or_default(), 1)),
+                Owner::Name(name) => self.of_name(&name, runs, seen),
             };
-            if places > 0 {
-                return Some((found, places));
+            match found {
+                Some((_, 0)) => {}
+                Some(found) if sql => {
+                    if column.as_ref().is_none_or(|c| found.0.len() < c.0.len()) {
+                        column = Some(found);
+                    }
+                }
+                Some(found) => return Some(found),
+                // A common word says nothing, but who uses an entry also uses what it is in.
+                None => unclear = true,
             }
         }
-        Some((BTreeSet::new(), 0))
+        if unclear && column.is_none() { None } else { Some(column.unwrap_or_default()) }
     }
 
     /// The places that have the name as its kind does.
@@ -269,14 +284,18 @@ fn owners(path: &str, file: &File, at: usize) -> Option<Vec<Owner>> {
     let mut at = at;
     // In a text that began further up: its queries have names, and its words do not.
     if let Some(from) = file.lexed.get(at)?.inside {
+        let mut column = false;
         for line in file.text[from..=at].iter().rev() {
             match sql_name(line.trim_start()) {
                 Some((name, true)) => {
                     add((Kind::Sql, name));
                     break;
                 }
-                Some((name, false)) => add((Kind::Sql, name)),
-                None => {}
+                Some((name, false)) if !column => {
+                    add((Kind::Sql, name));
+                    column = true;
+                }
+                _ => {}
             }
         }
         at = from;
@@ -321,7 +340,8 @@ fn sql_name(line: &str) -> Option<(String, bool)> {
     for made in ["CREATE TABLE ", "CREATE UNIQUE INDEX ", "CREATE INDEX ", "CREATE VIEW ", "ALTER TABLE "] {
         if upper.starts_with(made) {
             let rest = &line[made.len()..];
-            let rest = if upper[made.len()..].starts_with("IF NOT EXISTS ") { &rest["IF NOT EXISTS ".len()..] } else { rest };
+            let there = "IF NOT EXISTS ";
+            let rest = rest.get(..there.len()).filter(|r| r.eq_ignore_ascii_case(there)).map_or(rest, |_| &rest[there.len()..]);
             return word(rest).map(|name| (name, true));
         }
     }
@@ -562,6 +582,23 @@ mod tests {
         assert_eq!(s.of_line("src/db.ts", 3, &runs), Some(BTreeSet::from([3])));
         assert_eq!(s.of_line("src/db.ts", 4, &runs), Some(BTreeSet::from([3])), "those of the table");
         assert_eq!(s.of_line("src/db.ts", 1, &runs), None);
+    }
+
+    #[test]
+    fn a_column_does_not_bring_those_above_it() {
+        let files = [
+            ("src/db.ts", "db.run(`\n  CREATE TABLE visits (\n    id INTEGER,\n    seen INTEGER\n  );\n`);\n"),
+            ("src/cart.ts", "\n`SELECT id FROM carts`\n"),
+            ("src/ask.ts", "`SELECT seen FROM visits`;"),
+        ];
+        assert_eq!(symbols(&files).of_line("src/db.ts", 4, &runs), Some(BTreeSet::from([3])));
+    }
+
+    #[test]
+    fn a_common_word_is_for_those_that_use_what_it_is_in() {
+        let many = "id;\n".repeat(MOST_USES + 1);
+        let files = [("src/a.ts", "const Shape = {\n  id: 1,\n};\n"), ("src/b.ts", &many), ("src/page.ts", "Shape;\n")];
+        assert_eq!(symbols(&files).of_line("src/a.ts", 2, &runs), Some(BTreeSet::from([3])));
     }
 
     #[test]
