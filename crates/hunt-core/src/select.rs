@@ -4,7 +4,8 @@
 //! files, the latest Step -> file/function [`Index`] and the Scenarios of the
 //! checkout. Rules and fallbacks: `docs/ci.md` and the selection ADR.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 pub use glob::Pattern;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::{Hunk, Touch, is_css, mentions};
 pub use crate::change::{Change, norm, parse_diff};
+use crate::symbols::{Sources, Symbols, selectors_at, selectors_of};
 use crate::tags::TagFilter;
 
 /// The latest Step -> code index, as one JSON file (`index.json`).
@@ -169,7 +171,7 @@ pub struct Candidate {
     pub line: Option<u32>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Params {
     /// Scenarios that always run (default `@smoke`).
     pub always: Option<TagFilter>,
@@ -183,6 +185,8 @@ pub struct Params {
     /// Names of classes, ids and functions that the product already has somewhere, out of those
     /// that the change brings. `None`: nobody looked.
     pub known_names: Option<BTreeSet<String>>,
+    /// The repository at the indexed commit, to look up who uses a name.
+    pub sources: Option<Rc<dyn Sources>>,
     /// Changed files the index does not know that are tolerated before falling back.
     pub unmapped_threshold: usize,
     /// A file mapped by more than this share of Scenarios is shared code: a change falls back to full.
@@ -197,6 +201,7 @@ impl Default for Params {
             full_on: Vec::new(),
             steps: Vec::new(),
             known_names: None,
+            sources: None,
             unmapped_threshold: 0,
             shared_ratio: 0.5,
         }
@@ -259,6 +264,7 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
 
     let mut chosen: BTreeSet<String> = always.iter().cloned().collect();
     let mut needs_index = false;
+    let mut code = None;
     let mut unmapped_files = Vec::new();
 
     for ch in changes {
@@ -284,9 +290,10 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
         }
         needs_index = true;
         let Some(index) = index else { continue };
-        let mapping: Vec<&IndexEntry> = index.scenarios.iter().filter(|e| entry_maps(e, &ch.path)).collect();
-        let startup = Some(&index.startup).filter(|e| entry_maps(e, &ch.path));
-        if mapping.is_empty() && startup.is_none() {
+        let code = code.get_or_insert_with(|| Code::of(index, p, changes));
+        let hit = code.hit(ch, hunks.as_deref());
+        let users = code.users(&ch.path);
+        if users.all.is_empty() && !users.starts && matches!(hit, Hit::File(_)) {
             if steps {
                 return full(d, format!("{} changed, and the index does not know which Scenarios use its Steps", ch.path));
             }
@@ -298,18 +305,24 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
             }
             continue;
         }
-        let hit = Hit::of(index, &mapping, ch, hunks.as_deref());
-        if steps && matches!(hit, Hit::File) {
-            return full(d, format!("{} changed outside its Step definitions", ch.path));
-        }
-        if startup.is_some_and(|e| (mapping.is_empty() || hit != Hit::File) && hit.touches(e, &ch.path)) {
-            return full(d, format!("the change in {} is in code that the product runs when it starts", ch.path));
-        }
-        let hits: Vec<&&IndexEntry> = mapping.iter().filter(|e| hit.touches(e, &ch.path)).collect();
         let total = index.scenarios.len();
-        if total >= SHARED_MIN_SCENARIOS && (hits.len() as f64 / total as f64) > p.shared_ratio {
-            return full(d, format!("the change in {} is in shared code ({} of {} Scenarios use it)", ch.path, hits.len(), total));
-        }
+        let place = |at: Option<u32>| at.map_or(ch.path.clone(), |line| format!("{}:{line}", ch.path));
+        let hits: Vec<&IndexEntry> = match hit {
+            Hit::Start => return full(d, format!("the change in {} is in code that the product runs when it starts", ch.path)),
+            Hit::File(at) if steps => return full(d, format!("{} changed outside its Step definitions", place(at))),
+            Hit::File(at) => {
+                let users = &users.all;
+                if users.is_empty() {
+                    return full(d, format!("the change in {} is in code that the product runs when it starts", ch.path));
+                }
+                // Nobody knows more than that they have the file.
+                if total >= SHARED_MIN_SCENARIOS && (users.len() as f64 / total as f64) > p.shared_ratio {
+                    return full(d, format!("nothing says who uses {}, and {} of {} Scenarios have the file", place(at), users.len(), total));
+                }
+                users.iter().map(|i| &index.scenarios[*i]).collect()
+            }
+            Hit::Of(ids) => ids.into_iter().map(|i| &index.scenarios[i]).collect(),
+        };
         let mut ids = Vec::new();
         for e in hits {
             ids.extend(candidates.iter().filter(|c| same_feature(&c.feature, &e.feature) && c.name == e.name).map(|c| c.id.clone()));
@@ -350,11 +363,6 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
         d.unindexed.len(),
     );
     d
-}
-
-/// Does the entry list this file at all (file or function level)?
-fn entry_maps(e: &IndexEntry, path: &str) -> bool {
-    e.files.iter().chain(&e.loaded).any(|f| norm(f) == path) || e.functions.iter().any(|f| norm(&f.file) == path)
 }
 
 /// A Scenario's tags and comments stand at most this far above it.
@@ -402,51 +410,189 @@ fn used_by_change(new: &Change, changes: &[Change], p: &Params) -> bool {
     })
 }
 
-/// What a change touches in a file.
+/// Who can see a change in a file.
 #[derive(Debug, PartialEq)]
 enum Hit {
-    /// Code outside every function that is known, or nobody can say what.
-    File,
-    /// Only the insides of these functions, by first and last line.
-    Functions(BTreeSet<(u32, u32)>),
+    /// Everyone that has the file: nobody can say more about this line, or any.
+    File(Option<u32>),
+    /// Everyone, because the product runs it before the first Scenario.
+    Start,
+    /// These Scenarios of the index.
+    Of(BTreeSet<usize>),
 }
 
-impl Hit {
-    fn of(index: &Index, mapping: &[&IndexEntry], ch: &Change, hunks: Option<&[&Hunk]>) -> Hit {
-        let Some(hunks) = hunks.filter(|h| !h.is_empty()) else { return Hit::File };
-        let mut known: BTreeSet<(u32, u32)> = index.outline.get(&ch.path).cloned().unwrap_or_default();
-        known.extend(mapping.iter().copied().chain([&index.startup]).flat_map(|e| &e.functions).filter(|f| norm(&f.file) == ch.path).filter_map(lines_of));
-        let css = is_css(&ch.path);
+/// First and last line of functions, and who ran them.
+type Functions = BTreeMap<(u32, u32), BTreeSet<usize>>;
+
+/// Who uses one file.
+#[derive(Default)]
+struct Users {
+    /// Each function that is known, and who ran it.
+    functions: Functions,
+    /// Those whose use of the file is not known line by line.
+    whole: BTreeSet<usize>,
+    /// Everyone that has the file.
+    all: BTreeSet<usize>,
+    /// Whether the product runs something of it before the first Scenario, and what.
+    starts: bool,
+    at_start: BTreeSet<(u32, u32)>,
+}
+
+/// Who runs which code, as the index has it. Scenarios are their places in the index.
+struct Code<'a> {
+    files: HashMap<String, Users>,
+    p: &'a Params,
+    nobody: Users,
+    everyone: BTreeSet<usize>,
+    symbols: Option<Symbols>,
+}
+
+impl<'a> Code<'a> {
+    fn of(index: &Index, p: &'a Params, changes: &[Change]) -> Self {
+        let mut files: HashMap<String, Users> = HashMap::new();
+        for (path, parts) in &index.outline {
+            files.entry(norm(path)).or_default().functions.extend(parts.iter().map(|f| (*f, BTreeSet::new())));
+        }
+        for (id, e) in index.scenarios.iter().enumerate() {
+            for (path, whole) in e.files.iter().map(|f| (f, true)).chain(e.loaded.iter().map(|f| (f, false))) {
+                let users = files.entry(norm(path)).or_default();
+                users.all.insert(id);
+                if whole {
+                    users.whole.insert(id);
+                }
+            }
+            for f in &e.functions {
+                let users = files.entry(norm(&f.file)).or_default();
+                users.all.insert(id);
+                match lines_of(f) {
+                    Some(at) => users.functions.entry(at).or_default().insert(id),
+                    // It can be any of them.
+                    None => users.whole.insert(id),
+                };
+            }
+        }
+        for path in index.startup.files.iter().chain(&index.startup.loaded) {
+            files.entry(norm(path)).or_default().starts = true;
+        }
+        for f in &index.startup.functions {
+            let users = files.entry(norm(&f.file)).or_default();
+            users.starts = true;
+            if let Some(at) = lines_of(f) {
+                users.functions.entry(at).or_default();
+                users.at_start.insert(at);
+            }
+        }
+        // A name that only stands where no Scenario comes is used by nobody.
+        let any = |list: &[Pattern], path: &str| list.iter().any(|g| g.matches(path));
+        let counts = |path: &String| files.contains_key(path) && !any(&p.ignore, path) || any(&p.steps, path) || changes.iter().any(|c| c.path == *path);
+        let symbols = p.sources.as_ref().map(|s| {
+            let paths: Vec<String> = s.files().into_iter().filter(counts).collect();
+            Symbols::of(&s.texts(&paths))
+        });
+        Code { p, nobody: Users::default(), everyone: (0..index.scenarios.len()).collect(), symbols, files }
+    }
+
+    fn users(&self, path: &str) -> &Users {
+        self.files.get(path).unwrap_or(&self.nobody)
+    }
+
+    /// Whether all of a line belongs to what starts and ends on it.
+    fn exact(&self, path: &str) -> bool {
+        is_css(path) || self.p.steps.iter().any(|g| g.matches(path))
+    }
+
+    /// Who runs one of these functions.
+    fn runners(&self, path: &str, functions: &BTreeSet<(u32, u32)>) -> Hit {
+        let users = self.users(path);
+        if functions.iter().any(|f| users.at_start.contains(f)) {
+            return Hit::Start;
+        }
+        let ran = functions.iter().filter_map(|f| users.functions.get(f)).flatten();
+        Hit::Of(ran.chain(&users.whole).copied().collect())
+    }
+
+    fn hit(&self, ch: &Change, hunks: Option<&[&Hunk]>) -> Hit {
+        let Some(hunks) = hunks.filter(|h| !h.is_empty()) else { return Hit::File(None) };
+        let (path, css) = (ch.path.as_str(), is_css(&ch.path));
+        let known = &self.users(path).functions;
+        // Whoever can see a line that stands in a known function.
+        let runs = |path: &str, line: u32| {
+            if line == 0 {
+                return Some(self.users(path).all.clone());
+            }
+            let functions = owners(&self.users(path).functions, line, self.exact(path))?;
+            Some(match self.runners(path, &functions.into_iter().collect()) {
+                Hit::Of(ids) => ids,
+                _ => self.everyone.clone(),
+            })
+        };
+        let mut functions = BTreeSet::new();
         let mut out = BTreeSet::new();
         for h in hunks {
             if css && !h.same_selectors() {
-                return Hit::File;
-            }
-            for at in &h.at {
-                let found = match *at {
-                    Touch::Anywhere => None,
-                    Touch::After(line) => innermost(&known, |(s, e)| s <= line && line < e).map(|f| BTreeSet::from([f])),
-                    Touch::Lines(a, b) => (a..=b).try_fold(BTreeSet::new(), |mut all, line| {
-                        all.extend(owners(&known, line, css)?);
-                        Some(all)
-                    }),
+                let Some(found) = self.symbols.as_ref().and_then(|s| {
+                    let text = s.text(path)?;
+                    let mut rules = Vec::new();
+                    for (i, at) in h.at.iter().enumerate() {
+                        let (from, to) = match *at {
+                            Touch::Lines(a, b) => (a, b),
+                            Touch::After(line) => (line + 1, line),
+                            Touch::Anywhere => return None,
+                        };
+                        if to >= from {
+                            rules.extend(selectors_at(text, from, to)?);
+                        }
+                        if i == 0 {
+                            rules.extend(selectors_of(text, from, to, &h.added)?);
+                        }
+                    }
+                    s.of_selectors(&rules, &runs)
+                }) else {
+                    return Hit::File(h.at.first().and_then(|at| match *at {
+                        Touch::Lines(line, _) | Touch::After(line) => Some(line),
+                        Touch::Anywhere => None,
+                    }));
                 };
-                match found {
-                    Some(functions) => out.extend(functions),
-                    None => return Hit::File,
+                out.extend(found);
+                continue;
+            }
+            for (i, at) in h.at.iter().enumerate() {
+                let (from, to) = match *at {
+                    Touch::Anywhere => return Hit::File(None),
+                    Touch::After(line) => {
+                        if let Some(f) = innermost(known, |(s, e)| s <= line && line < e) {
+                            functions.insert(f);
+                            continue;
+                        }
+                        (line + 1, line)
+                    }
+                    Touch::Lines(a, b) => (a, b),
+                };
+                let mut outside = to < from;
+                for line in from..=to {
+                    match owners(known, line, self.exact(path)) {
+                        Some(f) => functions.extend(f),
+                        None => {
+                            outside = true;
+                            let Some(ids) = self.symbols.as_ref().and_then(|s| s.of_line(path, line, &runs)) else { return Hit::File(Some(line)) };
+                            out.extend(ids);
+                        }
+                    }
+                }
+                if outside && i == 0 {
+                    let Some(ids) = self.symbols.as_ref().and_then(|s| s.of_added(path, from - 1, &h.added, &runs)) else { return Hit::File(Some(from)) };
+                    out.extend(ids);
                 }
             }
         }
-        Hit::Functions(out)
-    }
-
-    fn touches(&self, e: &IndexEntry, path: &str) -> bool {
-        let Hit::Functions(hit) = self else { return true };
-        if e.files.iter().any(|f| norm(f) == path) {
-            return true;
+        if functions.is_empty() {
+            return Hit::Of(out);
         }
-        // A function without lines can be any of them.
-        e.functions.iter().filter(|f| norm(&f.file) == path).any(|f| lines_of(f).is_none_or(|l| hit.contains(&l)))
+        match self.runners(path, &functions) {
+            Hit::Of(ids) => out.extend(ids),
+            other => return other,
+        }
+        Hit::Of(out)
     }
 }
 
@@ -454,17 +600,17 @@ fn lines_of(f: &IndexFunction) -> Option<(u32, u32)> {
     Some((f.start_line?, f.end_line?))
 }
 
-fn innermost(known: &BTreeSet<(u32, u32)>, holds: impl Fn((u32, u32)) -> bool) -> Option<(u32, u32)> {
-    known.iter().copied().filter(|f| holds(*f)).min_by_key(|(s, e)| (e - s, *s))
+fn innermost(known: &Functions, holds: impl Fn((u32, u32)) -> bool) -> Option<(u32, u32)> {
+    known.keys().copied().filter(|f| holds(*f)).min_by_key(|(s, e)| (e - s, *s))
 }
 
 /// The functions that a line belongs to, or `None` for a line outside all of them. The line where
 /// a function starts or ends can have code of the one around it, too.
-fn owners(known: &BTreeSet<(u32, u32)>, line: u32, css: bool) -> Option<Vec<(u32, u32)>> {
-    let mut around: Vec<(u32, u32)> = known.iter().copied().filter(|(s, e)| *s <= line && line <= *e).collect();
+fn owners(known: &Functions, line: u32, exact: bool) -> Option<Vec<(u32, u32)>> {
+    let mut around: Vec<(u32, u32)> = known.keys().copied().filter(|(s, e)| *s <= line && line <= *e).collect();
     around.sort_by_key(|(s, e)| (e - s, *s));
     let first = *around.first()?;
-    if css {
+    if exact {
         return Some(vec![first]);
     }
     let inside = around.iter().position(|(s, e)| *s < line && line < *e);
@@ -605,7 +751,7 @@ mod tests {
         idx.scenarios[2].files.push("src/app.ts".into());
         let d = decide(&suite(), Some(&idx), &[Change::file("src/app.ts")], &Params::default());
         assert_eq!(d.mode, Mode::Full);
-        assert!(d.reason.contains("shared"));
+        assert!(d.reason.contains("Scenarios have the file"));
         let p = Params { shared_ratio: 1.0, ..Params::default() };
         assert_eq!(decide(&suite(), Some(&idx), &[Change::file("src/app.ts")], &p).mode, Mode::Selected);
     }

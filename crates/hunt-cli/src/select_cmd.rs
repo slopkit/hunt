@@ -1,14 +1,16 @@
 //! `hunt select`: choose the Scenarios a code change can affect (docs/ci.md).
 
-use std::collections::BTreeSet;
-use std::io::Write;
+use std::collections::{BTreeSet, HashMap};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 
 use anyhow::{Context, Result, bail};
 use hunt_core::config::Config;
 use hunt_core::select::{self, Candidate, Change, Decision, Index, Mode, Params};
 use hunt_core::suite;
+use hunt_core::symbols::Sources;
 use hunt_core::tags::TagFilter;
 
 #[derive(clap::Args)]
@@ -99,6 +101,9 @@ pub async fn run(config: Config, args: Args) -> Result<()> {
     }
 
     let index = load_index(&config, &args).await;
+    if let Some(commit) = index.as_ref().and_then(|i| i.commit.clone()).filter(|c| is_commit(c)) {
+        params.sources = Some(Rc::new(Repository { root: repo_root.clone(), commit }));
+    }
     let mut decision = if args.full {
         let mut d = select::decide(&candidates, None, &[], &params);
         d.mode = Mode::Full;
@@ -219,6 +224,7 @@ fn between(repo_root: &Path, range: &str, base: &str, index: Option<&Index>, par
                 }
             }
             _ => {
+                params.sources = None;
                 eprintln!("hunt select: the indexed commit {commit} is not in this clone, so a changed file counts as a whole");
                 changes.iter_mut().for_each(Change::anywhere);
             }
@@ -280,6 +286,57 @@ fn still_holds(file: &Path, candidates: &[Candidate], index: Option<&Index>, rep
         out.extend(passed.iter().map(|c| c.id.clone()).filter(|id| !affected.contains(id)));
     }
     out
+}
+
+/// The repository at one commit.
+struct Repository {
+    root: PathBuf,
+    commit: String,
+}
+
+impl Sources for Repository {
+    fn files(&self) -> Vec<String> {
+        let all = git(&self.root, &["ls-tree", "-rz", "--name-only", "--full-tree", &self.commit]).unwrap_or_default();
+        all.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
+    }
+
+    fn texts(&self, paths: &[String]) -> HashMap<String, String> {
+        match self.read(paths) {
+            Ok(all) => all,
+            Err(e) => {
+                eprintln!("hunt select: cannot read the files of {}: {e:#}", self.commit);
+                HashMap::new()
+            }
+        }
+    }
+}
+
+impl Repository {
+    fn read(&self, paths: &[String]) -> Result<HashMap<String, String>> {
+        let mut git = Command::new("git").arg("-C").arg(&self.root).args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        // A line break would end the question.
+        let paths: Vec<&String> = paths.iter().filter(|p| !p.contains('\n')).collect();
+        let asked: String = paths.iter().map(|p| format!("{}:{p}\n", self.commit)).collect();
+        let mut stdin = git.stdin.take().context("git takes no input")?;
+        let asking = std::thread::spawn(move || stdin.write_all(asked.as_bytes()));
+        let mut said = std::io::BufReader::new(git.stdout.take().context("git says nothing")?);
+        let mut out = HashMap::new();
+        for path in paths {
+            let mut head = String::new();
+            said.read_line(&mut head)?;
+            // `<hash> blob <size>`, or `<name> missing`.
+            let Some(size) = head.trim_end().rsplit_once(" blob ").map(|(_, size)| size.parse::<usize>()) else { continue };
+            let mut text = vec![0; size? + 1];
+            said.read_exact(&mut text)?;
+            text.pop();
+            if let Ok(text) = String::from_utf8(text) {
+                out.insert(path.clone(), text);
+            }
+        }
+        asking.join().ok().context("asking git")??;
+        git.wait()?;
+        Ok(out)
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {

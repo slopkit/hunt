@@ -220,7 +220,7 @@ fn side(text: &str) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
-fn extension(path: &str) -> &str {
+pub(crate) fn extension(path: &str) -> &str {
     path.rsplit('/')
         .next()
         .and_then(|n| n.rsplit_once('.'))
@@ -231,7 +231,7 @@ pub fn is_css(path: &str) -> bool {
     extension(path) == "css"
 }
 
-fn is_script(path: &str) -> bool {
+pub(crate) fn is_script(path: &str) -> bool {
     matches!(extension(path), "ts" | "tsx" | "js" | "jsx" | "mts" | "mjs")
 }
 
@@ -397,7 +397,7 @@ impl Hunk {
 
     /// The class and id names of each selector, when whole style rules were put in and nothing else.
     pub fn added_rules(&self) -> Option<Vec<Vec<String>>> {
-        if !self.old.1 == 0 {
+        if self.old.1 > 0 {
             return None;
         }
         let text = without_comments(&self.added.join("\n"));
@@ -427,7 +427,7 @@ impl Hunk {
     }
 }
 
-fn is_comment(line: &str) -> bool {
+pub(crate) fn is_comment(line: &str) -> bool {
     let line = line.trim();
     line.is_empty()
         || line == "*"
@@ -527,7 +527,7 @@ fn selectors(lines: &[String]) -> String {
 }
 
 /// `.card > p#x` gives `card` and `x`.
-fn names_in(selector: &str) -> Vec<String> {
+pub(crate) fn names_in(selector: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in selector
         .split_inclusive(['.', '#'])
