@@ -12,7 +12,7 @@ Both sides send requests. The core does not wait for one exchange to finish befo
 
 | Method | Params | Result |
 |---|---|---|
-| `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location }] }` |
+| `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location, lines }] }` |
 | `scenario.start` | `{ id, feature, name, tags, runId, traceId }` | `null`. Runs `Before` hooks. |
 | `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace, captureValue? }` | `{ status, durationMs, error?: { message, stack }, candidates?, definition?, arguments?, value? }` |
 | `scenario.end` | `{ id }` | `null`. Runs `After` hooks. An error fails the Scenario. |
@@ -38,4 +38,4 @@ Browser, Snapshot, Stub and Clock Shift services are added here as Hunt grows. E
 
 `PROTOCOL_VERSION` is `major.minor`. The core and the host refuse to talk when the major versions differ. Minor versions only add methods or optional fields.
 
-`step.run` also reports which definition matched and what it captured, for Cucumber Messages: `definition` is the index into the `initialize` result's `definitions`, and `arguments` is a list of `{ group: { start, value, children }, parameterTypeName }` (as in Cucumber Messages' `StepMatchArgument`). Each `initialize` definition has `regex: true` when its pattern is a regular expression. With `captureValue: true` (Explorations) the Step's return value comes back as `value`, as JSON.
+`step.run` also reports which definition matched and what it captured, for Cucumber Messages: `definition` is the index into the `initialize` result's `definitions`, and `arguments` is a list of `{ group: { start, value, children }, parameterTypeName }` (as in Cucumber Messages' `StepMatchArgument`). Each `initialize` definition has `regex: true` when its pattern is a regular expression, and `lines`, how many lines it has from the one in `location`, which a Mapping Run keeps. With `captureValue: true` (Explorations) the Step's return value comes back as `value`, as JSON.

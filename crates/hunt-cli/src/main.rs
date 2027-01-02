@@ -8,6 +8,7 @@ use std::io::Write;
 
 mod page_cmd;
 mod select_cmd;
+mod sensors;
 mod tape_cmd;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -15,8 +16,8 @@ use hunt_core::config::Config;
 use hunt_core::browser::Browser;
 use hunt_core::host::{CoreServices, StepHost};
 use hunt_core::services::HuntServices;
-use hunt_core::snapshots::{Snapshots, Update};
-use hunt_core::protocol::StepStatus;
+use hunt_core::snapshots::{ScreenRecord, Snapshots, Update};
+use hunt_core::protocol::{StepDefinition, StepStatus};
 use hunt_core::scaffold;
 use hunt_core::suite::{self, ScenarioRun};
 use hunt_core::tags::TagFilter;
@@ -24,8 +25,10 @@ use hunt_core::datasource::DataSources;
 use hunt_core::explore;
 use hunt_core::mapping;
 use hunt_core::messages::MessageWriter;
+use hunt_core::page_files::{self, Files};
 use hunt_core::runner::{RunOptions, ScenarioOutcome};
 use hunt_core::{report, runner};
+use sensors::Receiver;
 use slopkit_analytics::cli::{CliTelemetry, command_path};
 
 /// Hunt: end-to-end tests for deployed products.
@@ -347,8 +350,8 @@ async fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
         Command::Steps { json } => {
-            let services = Arc::new(services(&config, "steps", Update::None, None)?);
-            let host = start_host(&config, services).await?;
+            let services = Arc::new(services(&config, "steps", Update::None, None, false)?);
+            let host = start_host(&config, &[], services).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&host.info.definitions)?);
             } else {
@@ -435,15 +438,14 @@ async fn run(cli: Cli) -> Result<i32> {
             };
             let lines = explore::normalize(&input)?;
             let scenario = explore::compile(&name, &lines)?;
-            if let Some(path) = &save {
-                if path.exists() {
+            if let Some(path) = &save
+                && path.exists() {
                     bail!("{} exists; --save writes a new file", path.display());
                 }
-            }
             let run_id = hunt_core::trace::random_hex(8);
             fetch_baseline(&config).await;
-            let services = Arc::new(services(&config, &run_id, Update::Explore, None)?);
-            let host = start_host(&config, services.clone()).await?;
+            let services = Arc::new(services(&config, &run_id, Update::Explore, None, false)?);
+            let host = start_host(&config, &[], services.clone()).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
             let options = RunOptions { capture_values: true };
             let outcome = runner::run_scenario(&host, &services, &run_id, &scenario, timeout, options).await?;
@@ -503,7 +505,7 @@ async fn run(cli: Cli) -> Result<i32> {
             // nowhere to put them, so nothing is recorded.
             let video_client = if config.browser.video { hunt_remote::Client::from_config(&config).ok().flatten() } else { None };
             let video_dir = video_client.as_ref().map(|_| VideoDir::new(&run_id)).transpose()?;
-            let services = Arc::new(services(&config, &run_id, mode, video_dir.as_ref().map(|d| d.0.clone()))?);
+            let services = Arc::new(services(&config, &run_id, mode, video_dir.as_ref().map(|d| d.0.clone()), map)?);
             // With a hosted service configured, keep the run's messages next to
             // its screens so `hunt upload` can send them.
             let messages = match messages {
@@ -515,13 +517,19 @@ async fn run(cli: Cli) -> Result<i32> {
                 other => other,
             };
             // Function Coverage per request is exact only when measured requests
-            // do not overlap, so a Mapping Run has one Worker.
-            let workers = if map { 1 } else { workers.unwrap_or(config.workers) };
+            // do not overlap, so a Mapping Run has one Worker unless hunt.toml says more.
+            let workers = if map { config.mapping.workers } else { workers.unwrap_or(config.workers) };
             if workers == 0 {
                 bail!("workers must be at least 1");
             }
             let workers = workers.min(scenarios.len()).max(1);
-            let hosts = start_hosts(&config, &services, workers).await?;
+            // The Sensors send to Hunt, unless somebody named a rat.
+            let receiver = match map && !config.mapping.names_rat() {
+                true => Some(Receiver::start(&config.mapping.listen).await?),
+                false => None,
+            };
+            let env = receiver.as_ref().map(|r| sensor_env(&config, &r.url)).unwrap_or_default();
+            let hosts = start_hosts(&config, &services, &env, workers).await?;
             let timeout = Duration::from_secs(config.step_timeout_secs);
 
             // Where Cucumber Messages go: stdout (then human output goes to
@@ -552,7 +560,7 @@ async fn run(cli: Cli) -> Result<i32> {
                 say(&format!("Running {} Scenarios on {workers} workers\n", scenarios.len()));
             }
 
-            // Results are shown in Scenario order, each as one block.
+            // For people, results are in Scenario order, each as one block. As JSON each one comes when it is there.
             let mut finished: BTreeMap<usize, ScenarioOutcome> = BTreeMap::new();
             let mut next = 0;
             let mut write_error = None;
@@ -566,23 +574,25 @@ async fn run(cli: Cli) -> Result<i32> {
                 timeout,
                 RunOptions::default(),
                 |index, outcome| {
+                    if format == Format::Json {
+                        println!("{}", outcome_line(outcome, &services.snapshots.screens()));
+                    }
                     finished.insert(index, outcome.clone());
                     while let Some(o) = finished.remove(&next) {
                         next += 1;
-                        match format {
-                            Format::Json => println!("{}", serde_json::to_string(&o).unwrap_or_default()),
-                            _ => say(&report::scenario(&o)),
+                        if format != Format::Json {
+                            say(&report::scenario(&o));
                         }
-                        if let Some(w) = &mut writer {
-                            if let Err(e) = w.scenario(&o) {
+                        if let Some(w) = &mut writer
+                            && let Err(e) = w.scenario(&o) {
                                 write_error.get_or_insert(e);
                             }
-                        }
                     }
                 },
             )
             .await?;
             debug_assert_eq!(next, total);
+            let definitions = hosts.first().map(|h| h.info.definitions.clone()).unwrap_or_default();
             for host in hosts {
                 host.shutdown().await?;
             }
@@ -613,16 +623,10 @@ async fn run(cli: Cli) -> Result<i32> {
                 std::fs::write(artifacts.join("screens.json"), serde_json::to_string_pretty(&screens)?)?;
             }
             if map {
-                let key = match &config.mapping.write_key_env {
-                    Some(var) => Some(std::env::var(var).with_context(|| format!("{var} (write_key_env) is not set"))?),
-                    None => None,
-                };
-                let rat = mapping::RatClient::new(&config.mapping.rat_url(), key.as_deref())?;
-                let coverage = mapping::collect(&rat, &config.mapping, &run_id, &outcomes).await?;
-                let built = mapping::build(&run_id, &outcomes, &screens, &coverage);
+                let built = mapping_run(&config, &services, &run_id, &outcomes, &screens, &definitions, receiver).await?;
                 std::fs::create_dir_all(&artifacts)?;
                 let path = artifacts.join("map.json");
-                std::fs::write(&path, serde_json::to_string_pretty(&built)?)?;
+                std::fs::write(&path, serde_json::to_string(&built)?)?;
                 map_summary = Some(format!("{}\n  {}", built.summary(), path.display()));
             }
             if format == Format::Json {
@@ -814,9 +818,12 @@ fn selected(
     Ok(out)
 }
 
-fn services(config: &Config, run_id: &str, update: Update, video_dir: Option<PathBuf>) -> Result<HuntServices> {
+fn services(config: &Config, run_id: &str, update: Update, video_dir: Option<PathBuf>, map: bool) -> Result<HuntServices> {
     let artifacts = config.root.join(&config.artifacts).join(run_id);
-    let browser = Browser::new(config.browser.clone(), &config.root, run_id, &artifacts);
+    let mut browser = Browser::new(config.browser.clone(), &config.root, run_id, &artifacts);
+    if map {
+        browser = browser.with_page_code();
+    }
     Ok(HuntServices::new(
         match video_dir {
             Some(dir) => browser.with_video(dir),
@@ -832,12 +839,80 @@ fn services(config: &Config, run_id: &str, update: Update, video_dir: Option<Pat
     .with_terminal(config.terminal.clone(), config.root.clone(), artifacts))
 }
 
+/// One line of `hunt run --json`: how a Scenario ended, and the Screens it reached.
+fn outcome_line(outcome: &ScenarioOutcome, screens: &[ScreenRecord]) -> String {
+    let mut line = serde_json::to_value(outcome).unwrap_or_default();
+    let mut mine: Vec<&ScreenRecord> = screens.iter().filter(|s| s.scenario_id == outcome.scenario.id).collect();
+    mine.sort_by_key(|s| s.step);
+    line["screens"] = serde_json::json!(mine);
+    line.to_string()
+}
+
+/// What a product that the Steps start needs for its Sensor.
+fn sensor_env(config: &Config, url: &str) -> Vec<(String, String)> {
+    [("STALKER_ENDPOINT", url.to_string()), ("STALKER_COVERAGE", "1".into()), ("STALKER_COVERAGE_KEYS", config.mapping.keys.join(","))]
+        .map(|(k, v)| (k.to_string(), v))
+        .to_vec()
+}
+
+/// Brings together what the Sensors sent and what the browsers ran.
+async fn mapping_run(config: &Config, services: &HuntServices, run_id: &str, outcomes: &[ScenarioOutcome], screens: &[ScreenRecord], definitions: &[StepDefinition], receiver: Option<Receiver>) -> Result<mapping::Map> {
+    let mut coverage = match receiver {
+        Some(receiver) => receiver.finish(Duration::from_millis(config.mapping.settle_ms)).await,
+        None => {
+            let key = match &config.mapping.write_key_env {
+                Some(var) => Some(std::env::var(var).with_context(|| format!("{var} (write_key_env) is not set"))?),
+                None => None,
+            };
+            let rat = mapping::RatClient::new(&config.mapping.rat_url(), key.as_deref())?;
+            mapping::collect(&rat, &config.mapping, run_id, outcomes).await?
+        }
+    };
+    let files = Files::of(&config.root).context("a Mapping Run needs the product's git checkout")?;
+    let (steps, step_outline) = mapping::definitions(outcomes, definitions);
+    for (step, found) in &steps {
+        coverage.entry(step.clone()).or_default().merge(found);
+    }
+    for found in coverage.values_mut() {
+        found.relative_to(files.root());
+    }
+    let (recordings, library) = services.browser.take_page_code().await;
+    let mut whole = std::collections::HashMap::new();
+    let mut incomplete = BTreeMap::new();
+    for (id, recording) in recordings {
+        match recording {
+            Ok(r) => drop(whole.insert(id, r)),
+            Err(why) => drop(incomplete.insert(id, why)),
+        }
+    }
+    let pages = page_files::resolve(&library, &whole, &files);
+    for (step, found) in &pages.steps {
+        coverage.entry(step.clone()).or_default().merge(found);
+    }
+    let mut map = mapping::build(run_id, outcomes, screens, &coverage);
+    map.workers = config.mapping.workers;
+    map.commit = files.commit();
+    map.outline(page_files::BROWSER, pages.outline, files.root());
+    map.outline(mapping::STEPS, step_outline, files.root());
+    for s in &mut map.scenarios {
+        s.incomplete = incomplete.remove(&s.id);
+        if let Some(why) = &s.incomplete {
+            eprintln!("hunt: what {} ran in the browser is not in the map: {why}", s.id);
+        }
+    }
+    if !pages.unknown.is_empty() {
+        let some = pages.unknown.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        eprintln!("hunt: {} script(s) or stylesheet(s) are no file of the repository, and have no source map that leads to one: {some}", pages.unknown.len());
+    }
+    Ok(map)
+}
+
 /// Starts `n` Step Hosts at once; each is its own process with its own state.
-async fn start_hosts(config: &Config, services: &Arc<HuntServices>, n: usize) -> Result<Vec<StepHost>> {
+async fn start_hosts(config: &Config, services: &Arc<HuntServices>, env: &[(String, String)], n: usize) -> Result<Vec<StepHost>> {
     let mut starting = tokio::task::JoinSet::new();
     for i in 0..n {
-        let (config, services) = (config.clone(), services.clone());
-        starting.spawn(async move { (i, start_host(&config, services).await) });
+        let (config, services, env) = (config.clone(), services.clone(), env.to_vec());
+        starting.spawn(async move { (i, start_host(&config, &env, services).await) });
     }
     let mut hosts = Vec::with_capacity(n);
     while let Some(joined) = starting.join_next().await {
@@ -848,10 +923,10 @@ async fn start_hosts(config: &Config, services: &Arc<HuntServices>, n: usize) ->
     Ok(hosts.into_iter().map(|(_, h)| h).collect())
 }
 
-async fn start_host<S: CoreServices>(config: &Config, services: Arc<S>) -> Result<StepHost> {
+async fn start_host<S: CoreServices>(config: &Config, env: &[(String, String)], services: Arc<S>) -> Result<StepHost> {
     let command = config.host_command()?;
     let files = config.step_files()?;
-    StepHost::start(&command, &config.root, &files, services)
+    StepHost::start(&command, &config.root, &files, env, services)
         .await
         .context("starting the Step Host")
 }

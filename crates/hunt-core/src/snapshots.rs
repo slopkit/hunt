@@ -269,12 +269,11 @@ impl Snapshots {
             (Some(_), false, _) => Outcome::Mismatch,
         };
         let mut st = self.state.lock().unwrap();
-        if matches!(outcome, Outcome::Written | Outcome::Updated) {
-            if let Some(f) = st.files.get_mut(&slot.file) {
+        if matches!(outcome, Outcome::Written | Outcome::Updated)
+            && let Some(f) = st.files.get_mut(&slot.file) {
                 f.entries.insert(slot.key.clone(), actual.to_string());
                 f.dirty = true;
             }
-        }
         self.count(&mut st.summary, outcome);
         outcome
     }

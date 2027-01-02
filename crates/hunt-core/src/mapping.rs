@@ -4,7 +4,8 @@
 //! for the functions each Step's requests executed, and writes `map.json`: the
 //! Screens and Screen States the Steps reached as nodes, the Steps between
 //! them as edges, each annotated with the functions, files and services
-//! covered. The Experience Map (H12) reads that file.
+//! covered. The Experience Map (H12) reads that file. What ran in the browser
+//! Hunt records itself ([`crate::page_code`]); here it is one more service.
 //!
 //! Function Coverage per request is exact only when measured requests do not
 //! overlap, so a Mapping Run uses one Worker (see the ADR).
@@ -15,7 +16,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::StepStatus;
+use crate::page_files::Outline;
+use crate::protocol::{StepDefinition, StepStatus};
 use crate::runner::ScenarioOutcome;
 use crate::snapshots::ScreenRecord;
 use crate::trace::{BAGGAGE_RUN, BAGGAGE_SCENARIO, BAGGAGE_STEP};
@@ -31,8 +33,12 @@ pub fn default_keys() -> Vec<String> {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MappingConfig {
-    /// rat's base URL (plain `http://`). Default: `$STALKER_ENDPOINT`, else the local rat.
+    /// rat's base URL (plain `http://`). Default: `$STALKER_ENDPOINT`.
     pub rat_url: Option<String>,
+    /// Where Hunt itself listens for the Sensors when no rat is named. Default: a free port, which
+    /// the Step Hosts find in `STALKER_ENDPOINT`.
+    #[serde(default = "default_listen")]
+    pub listen: String,
     /// Environment variable holding rat's write key (sent as Basic auth), if rat needs one.
     pub write_key_env: Option<String>,
     /// The Sensors' `STALKER_COVERAGE_KEYS`, in order. Without `hunt.run`,
@@ -42,6 +48,18 @@ pub struct MappingConfig {
     /// How long to wait for the Sensors to deliver before asking again for Steps with no data.
     #[serde(default = "default_settle_ms")]
     pub settle_ms: u64,
+    /// Scenarios that run at the same time. More than one only when every Scenario has
+    /// processes of its own, or none of them has a Sensor.
+    #[serde(default = "one")]
+    pub workers: usize,
+}
+
+fn default_listen() -> String {
+    "127.0.0.1:0".into()
+}
+
+fn one() -> usize {
+    1
 }
 
 fn default_settle_ms() -> u64 {
@@ -50,17 +68,28 @@ fn default_settle_ms() -> u64 {
 
 impl Default for MappingConfig {
     fn default() -> Self {
-        Self { rat_url: None, write_key_env: None, keys: default_keys(), settle_ms: default_settle_ms() }
+        Self { rat_url: None, listen: default_listen(), write_key_env: None, keys: default_keys(), settle_ms: default_settle_ms(), workers: one() }
     }
 }
 
 impl MappingConfig {
+    /// Whether somebody said where rat is.
+    pub fn names_rat(&self) -> bool {
+        self.rat_url.is_some() || std::env::var("STALKER_ENDPOINT").is_ok_and(|v| !v.is_empty())
+    }
+
     pub fn rat_url(&self) -> String {
         self.rat_url
             .clone()
             .or_else(|| std::env::var("STALKER_ENDPOINT").ok().filter(|v| !v.is_empty()))
             .unwrap_or_else(|| DEFAULT_RAT.to_string())
     }
+}
+
+fn relative_to<T>(files: &mut BTreeMap<String, T>, root: &std::path::Path) {
+    let root = format!("{}/", root.display());
+    let named = std::mem::take(files).into_iter();
+    files.extend(named.map(|(file, what)| (file.strip_prefix(&root).map(String::from).unwrap_or(file), what)));
 }
 
 /// One executed function.
@@ -124,10 +153,16 @@ impl Coverage {
         self.0
             .iter()
             .map(|(s, files)| {
-                let whole = files.values().filter(|f| f.functions.is_empty()).count();
+                let whole = files.values().filter(|f| f.functions.is_empty() && f.granularity.as_deref() != Some("function")).count();
                 (s.clone(), ServiceTotals { files: files.len(), functions: self.function_count(s), whole_files: whole })
             })
             .collect()
+    }
+
+    /// Names the files below `root` by their path in it, as git does. A Sensor that runs from
+    /// the checkout reports whole paths.
+    pub fn relative_to(&mut self, root: &std::path::Path) {
+        self.0.values_mut().for_each(|files| relative_to(files, root));
     }
 
     /// Parses rat's `GET /v1/coverage` body.
@@ -312,13 +347,43 @@ async fn ask(rat: &RatClient, config: &MappingConfig, run_id: &str, key: &(Strin
     rat.coverage(&filters).await
 }
 
+/// The service under which a map keeps the Step definitions that ran.
+pub const STEPS: &str = "steps";
+
+/// The Step definitions that each Step ran, and where all of them are. Files are named as the
+/// Step Host names them.
+pub fn definitions(outcomes: &[ScenarioOutcome], definitions: &[StepDefinition]) -> (HashMap<(String, usize), Coverage>, Outline) {
+    let place = |d: &StepDefinition| -> Option<(String, FunctionCov)> {
+        let mut at = d.location.as_deref()?.rsplitn(3, ':');
+        let (column, line, file) = (at.next()?.parse().ok()?, at.next()?.parse::<u64>().ok()?, at.next()?);
+        let end_line = Some(line + d.lines?.max(1) - 1);
+        Some((file.into(), FunctionCov { name: d.pattern.clone(), line: Some(line), column: Some(column), end_line, end_column: None, count: 1.0 }))
+    };
+    let mut outline = Outline::new();
+    for (file, f) in definitions.iter().filter_map(place) {
+        outline.entry(file).or_default().extend(f.line.zip(f.end_line));
+    }
+    let mut out = HashMap::new();
+    for o in outcomes {
+        for (i, step) in o.steps.iter().enumerate() {
+            let Some((file, f)) = step.definition.and_then(|d| definitions.get(d)).and_then(place) else { continue };
+            let file = (file, FileCoverage { granularity: Some("function".into()), functions: vec![f] });
+            out.insert((o.scenario.id.clone(), i), Coverage(BTreeMap::from([(STEPS.into(), BTreeMap::from([file]))])));
+        }
+    }
+    (out, outline)
+}
+
 // ---- map.json ----
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Map {
     pub version: u32,
     pub run: String,
-    /// Always 1: Function Coverage per request is exact only when measured requests do not overlap.
+    /// The commit whose lines the functions have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// Function Coverage per request is exact only when a process measures one at a time.
     pub workers: usize,
     pub scenarios: Vec<ScenarioMap>,
     /// Screens and Screen States, the nodes of the Experience Map.
@@ -326,6 +391,10 @@ pub struct Map {
     /// Step transitions between them.
     pub edges: Vec<Edge>,
     pub totals: BTreeMap<String, ServiceTotals>,
+    /// First and last line of every function that is known, whether it ran or not, by service
+    /// and file. Only for services that can tell.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub outline: BTreeMap<String, Outline>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,6 +403,9 @@ pub struct ScenarioMap {
     pub name: String,
     pub feature: String,
     pub status: StepStatus,
+    /// Why what this Scenario touched is not all here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<String>,
     pub steps: Vec<StepMap>,
 }
 
@@ -458,6 +530,7 @@ pub fn build(
             name: o.scenario.name.clone(),
             feature: o.scenario.feature.clone(),
             status: o.status(),
+            incomplete: None,
             steps,
         });
     }
@@ -475,7 +548,7 @@ pub fn build(
             e
         })
         .collect();
-    Map { version: 1, run: run_id.to_string(), workers: 1, scenarios, nodes, edges, totals: total.summary() }
+    Map { version: 1, run: run_id.to_string(), commit: None, workers: 1, scenarios, nodes, edges, totals: total.summary(), outline: BTreeMap::new() }
 }
 
 impl Map {
@@ -486,6 +559,14 @@ impl Map {
             .flat_map(|s| &s.steps)
             .filter(|s| s.status != StepStatus::Skipped && s.coverage.is_empty())
             .count()
+    }
+
+    /// Every function that `service` has, by file below `root`.
+    pub fn outline(&mut self, service: &str, mut files: Outline, root: &std::path::Path) {
+        relative_to(&mut files, root);
+        if !files.is_empty() {
+            self.outline.insert(service.into(), files);
+        }
     }
 
     pub fn summary(&self) -> String {
@@ -570,6 +651,20 @@ mod tests {
 
     fn screen(scenario: &str, step: usize, name: &str, state: Option<&str>) -> ScreenRecord {
         ScreenRecord { scenario_id: scenario.into(), step, screen: name.into(), state: state.map(Into::into), screenshot: None, outcome: None }
+    }
+
+    #[test]
+    fn steps_lead_to_their_definitions() {
+        let mut o = outcome("a", &["one", "two"]);
+        (o.steps[0].definition, o.steps[1].definition) = (Some(1), Some(2));
+        let def = |location: &str, lines| StepDefinition { keyword: "Given".into(), pattern: "p".into(), location: Some(location.into()), regex: false, lines };
+        let (ran, outline) = definitions(&[o], &[def("/r/s/a.ts:3:1", Some(1)), def("/r/s/a.ts:10:1", Some(5)), def("/r/s/old.ts:1:1", None)]);
+        let mut one = ran[&("a".to_string(), 0)].clone();
+        one.relative_to(std::path::Path::new("/r"));
+        let f = &one.0[STEPS]["s/a.ts"].functions[0];
+        assert_eq!((f.line, f.end_line), (Some(10), Some(14)));
+        assert_eq!(ran.len(), 1, "a Step Host that does not tell the length leaves nothing");
+        assert_eq!(outline["/r/s/a.ts"], [(3, 3), (10, 14)].into());
     }
 
     #[test]

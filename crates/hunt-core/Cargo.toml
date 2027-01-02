@@ -23,6 +23,8 @@ rustls-platform-verifier = "0.7"
 # aws-lc out; the provider is installed by `tls::ensure_crypto_provider`.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 bytes = "1"
+# Source maps inside a script (page_code).
+base64 = "0.22"
 # DevTools connection that moves the browser's clock (page_clock).
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }

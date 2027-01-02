@@ -1,0 +1,8 @@
+# What `hunt run --map` records, and what `hunt select` does with it (scripts/test-mapping.sh).
+features = "features"
+steps = ["steps/**/*.ts"]
+runtime = ["node"]
+
+[mapping]
+# Every Scenario starts a server of its own.
+workers = 2

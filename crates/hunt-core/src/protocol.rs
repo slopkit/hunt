@@ -87,6 +87,9 @@ pub struct StepDefinition {
     /// The pattern is a regular expression, not a Cucumber Expression.
     #[serde(default)]
     pub regex: bool,
+    /// How many lines it has, from the one in `location`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
 }
 
 /// `step.run` result.

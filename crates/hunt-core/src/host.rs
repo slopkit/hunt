@@ -61,6 +61,7 @@ impl StepHost {
         command: &[String],
         cwd: &Path,
         step_files: &[std::path::PathBuf],
+        env: &[(String, String)],
         services: Arc<S>,
     ) -> Result<Self> {
         let (program, args) = command
@@ -69,6 +70,7 @@ impl StepHost {
         let mut child = Command::new(program)
             .args(args)
             .current_dir(cwd)
+            .envs(env.iter().cloned())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

@@ -24,9 +24,16 @@
 //! # statement_timeout_secs = 10    # max_rows = 1000    tls_ca_file = "ca.pem"
 //!
 //! [mapping]                        # optional, for `hunt run --map`
-//! rat_url = "http://127.0.0.1:7410"  # default: $STALKER_ENDPOINT
+//! # listen = "127.0.0.1:0"         # where Hunt listens for Stalker's Sensors
+//! # rat_url = "http://127.0.0.1:7410"  # or a rat that they send to. Default: $STALKER_ENDPOINT
 //! # write_key_env = "RAT_WRITE_KEY"  # if rat needs a write key
 //! # keys = ["hunt.run", "hunt.scenario", "hunt.step"]   # the Sensors' STALKER_COVERAGE_KEYS
+//! # workers = 1                    # more only when every Scenario has processes of its own
+//!
+//! [select]                         # optional, for `hunt select`
+//! ignore = ["tests/**"]            # changed files that no Scenario can see
+//! full_on = ["Dockerfile"]         # changed files that play everything
+//! service_prefix = { api = "services/api/" }   # where a service's coverage paths start
 //!
 //! [browser]                        # optional
 //! adapter = "agent-browser"        # or "playwright", with engine = "chromium", "firefox" or "webkit"
@@ -69,6 +76,8 @@ pub struct Config {
     #[serde(default = "default_artifacts")]
     pub artifacts: PathBuf,
     #[serde(default)]
+    pub select: SelectSettings,
+    #[serde(default)]
     pub browser: BrowserConfig,
     #[serde(default)]
     pub snapshots: SnapshotSettings,
@@ -87,6 +96,21 @@ pub struct Config {
     /// Directory holding `hunt.toml`; everything else is relative to it.
     #[serde(skip)]
     pub root: PathBuf,
+}
+
+/// `[select]`: what `hunt select` cannot know by itself.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectSettings {
+    /// Changed files that no Scenario can see (globs from the top of the repository).
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// Changed files that play everything.
+    #[serde(default)]
+    pub full_on: Vec<String>,
+    /// Service -> what to put in front of its coverage paths.
+    #[serde(default)]
+    pub service_prefix: std::collections::BTreeMap<String, String>,
 }
 
 /// `[server]`: where `hunt run` fetches missing Baseline images from and
