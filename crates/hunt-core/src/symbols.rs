@@ -368,7 +368,7 @@ fn owners(path: &str, file: &File, at: usize) -> Option<Vec<Owner>> {
         return Some(vec![Owner::Nothing]);
     }
     let mut edge = usize::MAX;
-    for (line, lexed) in file.text[..=at].iter().zip(&file.lexed).rev() {
+    for (n, (line, lexed)) in file.text[..=at].iter().zip(&file.lexed).enumerate().rev() {
         let depth = indent(line);
         if lexed.inside.is_some() || lexed.code.trim().is_empty() || depth >= edge {
             continue;
@@ -391,16 +391,27 @@ fn owners(path: &str, file: &File, at: usize) -> Option<Vec<Owner>> {
             _ => {}
         }
         if depth == 0 {
-            if found.is_none() {
-                if is_rust(path) && out.is_empty() {
-                    return None;
+            if is_rust(path) {
+                // A module in the same file. One for tests is not in the program.
+                if code.contains("mod ") && found.is_none() && for_tests(&file.text, n) {
+                    return Some(vec![Owner::Nothing]);
                 }
+                return (!out.is_empty()).then_some(out);
+            }
+            if found.is_none() {
                 out.push(Owner::Load);
             }
             return Some(out);
         }
     }
     None
+}
+
+/// Whether the item at a line has `#[cfg(test)]` above it.
+fn for_tests(text: &[String], at: usize) -> bool {
+    let above = text[..at].iter().rev().map(|l| l.trim());
+    let mut more = above.take_while(|l| l.starts_with('#') || l.starts_with("//"));
+    more.any(|l| l.starts_with("#[cfg(test)]"))
 }
 
 /// What a line of SQL makes, and whether that is a table or the like with parts of its own.
@@ -519,8 +530,7 @@ fn script_name(code: &str, top: bool) -> Option<Owner> {
 fn rust_name(code: &str, top: bool) -> Option<Owner> {
     if code.starts_with("use ")
         || code.starts_with("pub use ")
-        || code.starts_with("mod ")
-        || code.starts_with("pub mod ")
+        || ["mod ", "pub mod "].iter().any(|m| code.starts_with(m)) && code.ends_with(';')
     {
         return Some(Owner::Nothing);
     }
@@ -542,10 +552,33 @@ fn rust_name(code: &str, top: bool) -> Option<Owner> {
             return word(r.trim_start_matches("mut ")).map(|n| Owner::Name((Kind::Code, n)));
         }
     }
-    if rest.starts_with("impl") || rest.starts_with("#") {
+    if let Some(of) = rest.strip_prefix("impl") {
+        return implemented(of).map(|n| Owner::Name((Kind::Code, n)));
+    }
+    if rest.starts_with('#') {
         return None;
     }
     if top { None } else { entry(rest) }
+}
+
+/// The type in `impl Type`, `impl<T> Trait for path::Type<T>`.
+fn implemented(of: &str) -> Option<String> {
+    let of = if of.starts_with('<') {
+        let mut deep = 0;
+        let end = of.find(|c| {
+            deep += i32::from(c == '<') - i32::from(c == '>');
+            deep == 0
+        })?;
+        &of[end + 1..]
+    } else {
+        of
+    };
+    let of = of.split_once(" for ").map_or(of, |(_, of)| of).trim_start();
+    let path = of
+        .split(['<', ' ', '{'])
+        .next()?
+        .trim_start_matches(['&', '\'']);
+    word(path.rsplit("::").next()?)
 }
 
 /// `name: …`, `"name": …`, `name,` and `name(…) {` in something that has parts.
@@ -859,7 +892,16 @@ mod tests {
             "}",
             "const MOST: usize =",
             "    3;",
-            "impl Job {",
+            "impl<T: Into<u8>> std::fmt::Display for Job<T> {",
+            "    fn fmt(&self) {}",
+            "}",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    const X: u8 = 1;",
+            "}",
+            "mod more {",
+            "    const Y: u8 = 1;",
+            "}",
         ]
         .map(String::from)
         .to_vec();
@@ -877,6 +919,9 @@ mod tests {
         assert_eq!(of(3), names(&["Job"]));
         assert_eq!(of(5), names(&["id", "Job"]));
         assert_eq!(of(8), names(&["MOST"]));
-        assert_eq!(of(9), None);
+        assert_eq!(of(9), names(&["Job"]));
+        assert_eq!(of(10), names(&["fmt", "Job"]));
+        assert_eq!(of(14), Some(vec![Owner::Nothing]), "only in tests");
+        assert_eq!(of(17), names(&["Y"]));
     }
 }
