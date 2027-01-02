@@ -89,9 +89,9 @@ The index says which files and functions each Scenario touched. Sources, first f
 
 1. `--index FILE`;
 2. `.hunt/index.json` in the project directory (the Mapping Run job writes it as an artifact, and the merge request job downloads the default branch's copy through the jobs API, with `CI_JOB_TOKEN`);
-3. the Hosted Service: the newest run on `--index-branch` (default `main`, in Pile the default branch) whose `map.json` can be read as an index.
+3. the Hosted Service: the newest run on `--index-branch` (default `main`, in Pile the default branch) that has a `map.json` (`has_map` in the list of runs).
 
-Two formats are read. A Mapping Run's `map.json` is used as it is: one entry per Scenario, folding its Steps' coverage, with the function line ranges. Or a hand-made `index.json`:
+Two formats are read. A Mapping Run's `map.json` is used as it is: one entry per Scenario, folding its Steps' coverage, with the function line ranges, in the browser too. Or a hand-made `index.json`:
 
 ```json
 { "version": 1, "commit": "abc123",
@@ -106,15 +106,42 @@ Scenarios are matched by feature file and Scenario name (every Examples row of a
 ### Rules
 
 1. `@smoke` Scenarios (`--always`) always run.
-2. A changed file that matches `--ignore` (default `**/*.md`, `docs/**`, `LICENSE`, `.gitignore`, `.gitlab/**`) is skipped.
-3. A changed `.feature` file selects its Scenarios.
-4. A changed file that is a Step definition (`steps` globs of `hunt.toml`), `hunt.toml` itself, or matches `--full-on` runs **everything**: the index does not say which Scenarios use which Step file.
-5. Any other changed file is looked up in the index. Scenarios that list it are selected; when the index has function lines, only those whose functions overlap a changed range.
-6. **Fallback to the full suite** when: the diff has code files and there is no index; more than `--unmapped-threshold` changed files (default 0) are not in the index (new files included); a file is used by more than `--shared-ratio` (default 0.5) of the Scenarios in an index of at least four (shared middleware, config).
-7. Scenarios the index has never seen (new or renamed) run.
-8. An empty selection (no `@smoke`, nothing mapped) runs nothing and the job succeeds.
+2. A changed file that matches `--ignore` or `[select] ignore` (and by default `**/*.md`, `docs/**`, `LICENSE`, `.gitignore`, `.gitlab/**`) is skipped. Name what no Scenario can see: unit tests, the deploy, the Dockerfile.
+3. In a changed `.feature` file the Scenarios with changed lines run, and all of them when the lines belong to a Background, a Rule or the Feature itself.
+4. `hunt.toml` and what matches `--full-on` or `[select] full_on` runs **everything**.
+5. A file with Steps is looked up by the definitions that each Scenario ran. What stands outside them may be a hook, so it runs everything, unless it is a helper whose users the next rules find.
+6. In any other file each changed line is looked up:
+   - a line in a **function** is for the Scenarios that ran the function, and for nobody when none did;
+   - a line in a **style rule** is for the Scenarios that ran the rule, or that run the code with its class names and ids;
+   - a line **outside functions** (a constant, a type, a table of texts, a column of a query) is for those who run the code with its name. Hunt looks the name up in the repository at the indexed commit, through other constants too. Types, imports and comments are for nobody;
+   - a **new function, type, import, style rule or key** with a name that the product does not have yet changes nothing by itself. What calls it is a change too, and is looked up.
+7. **Everything runs** when Hunt cannot tell:
+   - the diff has code files and there is no index, or its commit is not in the clone;
+   - more than `--unmapped-threshold` changed files (default 0) are not in the index. A new file that only other changed files name is not counted;
+   - nobody is found for a line, and more than `--shared-ratio` (default 0.5) of the Scenarios have its file;
+   - the code runs when the product starts, before the first Scenario.
+8. Scenarios the index has never seen (new, renamed, or not passed in the Mapping Run) run.
+9. An empty selection (no `@smoke`, nothing mapped) runs nothing and the job succeeds.
 
-The nightly job is the backstop for everything the index cannot see: configuration, infrastructure, database changes, dependencies.
+The nightly job is the backstop for everything the index cannot see: configuration, infrastructure, dependencies, and names that code puts together while it runs (`texts[kind]`).
+
+```toml
+# hunt.toml
+[select]
+ignore = ["tests/**", "deploy.nix", "Dockerfile"]   # globs from the top of the repository
+full_on = ["package-lock.json"]
+service_prefix = { api = "services/api/" }
+```
+
+### Results that still hold
+
+A Scenario that passed need not play again until something it uses changes. `--earlier FILE` (or `CRANK_EARLIER`, which Crank sets) says what earlier runs found, newest first:
+
+```json
+[{ "commit": "abc123", "tests": [{ "name": "Shop › Buying leaves the page", "status": "pass" }] }]
+```
+
+Hunt makes the same decision for the change since each of those commits. A Scenario stays out when it passed there and nothing since concerns it. `--json` names those in `still`, and how many the change concerns in `asked`. A Scenario that failed plays again, and so does every one whose commit is not in the clone.
 
 ### The agent hook
 
@@ -140,7 +167,7 @@ Unknown ids are ignored, `always` Scenarios cannot be removed, and a failing com
 
 ```ts
 // .pile/main.ts, after `crank add @slopkit/hunt`
-import { nix } from "@slopkit/crank";
+import { cron, nix, on } from "@slopkit/crank";
 import { main } from "@slopkit/crank/pile";
 import { scenarios } from "@slopkit/hunt";
 import { secrets } from "./org.ts";
@@ -150,23 +177,29 @@ const place = { setup: "npm ci", version: "stable", url: "https://staging.exampl
 
 export default main({
   before: { hunt: scenarios({ ...place, affected: true }, suite) },
-  after: (landed) => landed.step({ hunt: scenarios(place, suite) }),
+  after: (landed) => landed.step({ hunt: scenarios({ ...place, affected: true }, suite) }),
 });
+
+// Everything, and which code each Scenario uses.
+export const nightly = on(cron("0 3 * * *"))
+  .step({ hunt: scenarios({ ...place, map: true, sensor: "stable" }, { ...suite, timeout: "2h" }) });
 ```
 
 `crank steps @slopkit/hunt` lists the inputs with their defaults.
 
-- **Only what a change can affect.** With `affected: true` the step asks [`hunt select`](#hunt-select) first, and always plays what `always` names (`@smoke`). In Pile the change is that of the Thread. Elsewhere it is what `HEAD` has and the default branch of `origin` has not.
+- **Only what a change can affect.** With `affected: true` the step asks [`hunt select`](#hunt-select) first, and always plays what `always` names (`@smoke`). In Pile the change is that of the Thread. Elsewhere it is what `HEAD` has and the default branch of `origin` has not. A Scenario that passed on an earlier push plays again only when [something it uses changed](#results-that-still-hold).
 - **What people see.** Each Scenario as it ends, how many the suite has, and the Screens. Pile compares both with the default branch: what fails now, what is new and which Screens look different. A Scenario or a Screen is known by its name: with another name it is a new one. When something fails, the [Run Page](../CONTEXT.md) is there too, with the Steps, the error and the Screens. `hunt page` writes the same page from any run.
 - **The Hosted Service.** With `[server]` in `hunt.toml` and `HUNT_TOKEN` in `env`, the run is uploaded, and the step links to it. It has the videos; they are kept [nowhere else](adr/2026-12-22-scenario-videos-server-only-adr.md). Every Thread can read a secret that it uses, so give `HUNT_TOKEN` rights for this one project only.
 - **A judge can decide.** With `strict: false` a failed Scenario does not fail the step. It returns `{ passed, failed }`, and a judge says what that means: `.judge((r) => r.failed === 0 || no("…"))`.
 - **On the preview of a Thread.** Give `url` the address of an earlier step: `line().step({ site: preview({ … }) }).with((before) => ({ hunt: scenarios({ url: before.site.url }) }))`.
+- **A server that all Scenarios share.** `serve: "./serve.sh"` names a command that starts the product, runs the command that it gets as arguments (`"$@"`, which is Hunt), and ends the product. It starts only when there is a Scenario to play.
 - **Where Hunt comes from.** `version` fetches a release or a channel. Without it the `hunt` on the `PATH` plays, such as one from a Nix shell.
 - **Fonts.** A container has none of its own, and Chromium stops at the first text it cannot draw. The step finds those among the Nix packages. Add fonts for other scripts, such as `noto-fonts-cjk-sans`, or their text is missing on the screenshots. Screenshots depend on the fonts, so write the Baseline with those that the step has.
-- There is no step for a Mapping Run yet. An index that a run on the default branch uploaded is used.
+- **A Mapping Run each night.** `affected` needs an index. `map: true` plays all Scenarios and uploads the map, so run that on the default branch every night. `sensor: "stable"` also fetches [Stalker](https://stalker.slopkit.dev) and plays under `stalker run`, which records a Node or Bun server that the Steps start. Without an index everything plays.
+- **Each Screen as its Scenario ends.** A run that is stopped halfway keeps what it has shown.
 
 ## Not covered
 
-- A Mapping Run needs Stalker Sensors and rat in the Environment ([mapping.md](mapping.md)); `hunt-mapping` is off by default and not exercised by `scripts/test-ci.sh`.
+- A Mapping Run knows a server's code only with Stalker Sensors in it ([mapping.md](mapping.md)); `hunt-mapping` is off by default and not exercised by `scripts/test-ci.sh`.
 - `download_url` assumes a `hunt` binary is published to the project's generic package registry; until a release does that, use `install_method: none` with your own image, or `cargo`.
 - The component is not published to the catalog yet (no release tag); until then include it with `project:`/`ref:`/`file: templates/hunt.yml` and the same `inputs`.

@@ -71,6 +71,8 @@ let
     "ui"
   ];
   own = {
+    ergo = variables.HUNT_SERVER_ERGO_TOKEN;
+    pile = variables.HUNT_SERVER_PILE_TOKEN;
     solomon = variables.HUNT_SERVER_SOLOMON_TOKEN;
   };
   shared = token: map (p: "${p}=${token}") projects;

@@ -6,7 +6,6 @@
 //! DevTools connection to the same browser, in every tab, frame and worker.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -14,6 +13,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::devtools::{self, Socket};
 
 /// Where the page clock stands, relative to real time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
@@ -35,7 +36,7 @@ pub fn script(clock: PageClock) -> String {
 }
 
 /// Longest a change of the clock may take to reach every page.
-const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = devtools::TIMEOUT;
 
 /// A DevTools connection that keeps every page of one browser on a clock.
 /// Dropping it closes the connection.
@@ -46,14 +47,7 @@ pub struct Cdp {
 impl Cdp {
     /// Connects to a browser's DevTools WebSocket.
     pub async fn connect(url: &str, clock: PageClock) -> Result<Self, String> {
-        let connector = url.starts_with("wss:").then(tls).transpose()?;
-        let (socket, _) = tokio::time::timeout(
-            TIMEOUT,
-            tokio_tungstenite::connect_async_tls_with_config(url, None, false, connector),
-        )
-        .await
-        .map_err(|_| "connecting to the browser's DevTools timed out".to_string())?
-        .map_err(|e| format!("cannot connect to the browser's DevTools: {e}"))?;
+        let socket = devtools::connect(url).await?;
         let (changes, rx) = mpsc::channel(4);
         tokio::spawn(serve(socket, clock, rx));
         let cdp = Cdp { changes };
@@ -73,14 +67,6 @@ impl Cdp {
             .map_err(|_| gone())?
     }
 }
-
-fn tls() -> Result<tokio_tungstenite::Connector, String> {
-    let config = crate::tls::client_config(Vec::new()).map_err(|e| format!("{e:#}"))?;
-    Ok(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
-}
-
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// A tab, frame or worker the browser attached us to.
 struct Target {

@@ -21,6 +21,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use crate::page_clock::{self, Cdp, PageClock};
+use crate::page_code::{Library, Recorder, Recording};
 use crate::playwright::Playwright;
 use crate::protocol::RpcError;
 use crate::trace::StepTrace;
@@ -224,6 +225,17 @@ struct Session {
     clock: Option<PageClock>,
     /// The connection that moves agent-browser's pages.
     cdp: Option<Arc<Cdp>>,
+    step: usize,
+    /// Listens to what the pages run, in a Mapping Run.
+    recorder: Option<Arc<Recorder>>,
+}
+
+/// What a Mapping Run records of the browsers.
+#[derive(Default)]
+struct PageCode {
+    library: Arc<std::sync::Mutex<Library>>,
+    /// By Scenario. `Err` says why a Scenario has no recording, or only a part of one.
+    recordings: Mutex<HashMap<String, Result<Recording, String>>>,
 }
 
 /// Starting and stopping a recording must not hold a Scenario up for long.
@@ -251,6 +263,8 @@ pub struct Browser {
     videos: Mutex<Vec<Video>>,
     /// A machine that cannot record says so once, not once per Scenario.
     video_warned: AtomicBool,
+    /// `None` outside Mapping Runs.
+    page_code: Option<PageCode>,
 }
 
 impl Browser {
@@ -267,7 +281,66 @@ impl Browser {
             video_dir: None,
             videos: Mutex::default(),
             video_warned: AtomicBool::new(false),
+            page_code: None,
         }
+    }
+
+    /// Records which code the pages run.
+    pub fn with_page_code(mut self) -> Self {
+        self.page_code = Some(PageCode::default());
+        self
+    }
+
+    /// What the pages of the Scenarios that ended so far ran, and the code itself.
+    pub async fn take_page_code(&self) -> (HashMap<String, Result<Recording, String>>, Library) {
+        let Some(page_code) = &self.page_code else {
+            return Default::default();
+        };
+        let recordings = std::mem::take(&mut *page_code.recordings.lock().await);
+        let library = std::mem::take(&mut *crate::page_code::locked(&page_code.library));
+        (recordings, library)
+    }
+
+    /// Notes that the recording of a Scenario is not whole.
+    async fn lost_page_code(&self, scenario_id: &str, why: String) {
+        if let Some(page_code) = &self.page_code {
+            let mut recordings = page_code.recordings.lock().await;
+            recordings
+                .entry(scenario_id.to_string())
+                .or_insert(Err(why));
+        }
+    }
+
+    /// Starts to listen to what the pages of a browser run. It fails no Step.
+    async fn start_recorder(
+        &self,
+        scenario_id: &str,
+        name: &str,
+        step: usize,
+    ) -> Option<Arc<Recorder>> {
+        let page_code = self.page_code.as_ref()?;
+        let started = match self.playwright {
+            Some(_) => Err("the Playwright Adapter does not record page code".to_string()),
+            None => match self.cdp_url(name).await {
+                Ok(url) => Recorder::start(&url, step, page_code.library.clone()).await,
+                Err(e) => Err(e.message),
+            },
+        };
+        match started {
+            Ok(recorder) => Some(Arc::new(recorder)),
+            Err(why) => {
+                self.lost_page_code(scenario_id, why).await;
+                None
+            }
+        }
+    }
+
+    /// Where the DevTools of a session's browser listen.
+    async fn cdp_url(&self, name: &str) -> Result<String, RpcError> {
+        let data = self.exec(name, &["get".into(), "cdp-url".into()]).await?;
+        let url = data.get("cdpUrl").and_then(Value::as_str);
+        url.map(String::from)
+            .ok_or_else(|| failure("agent-browser gave no DevTools URL".into()))
     }
 
     /// Records every Scenario's browser into `dir`. The caller owns the
@@ -319,8 +392,14 @@ impl Browser {
 
     /// Called by the runner before every Step: remembers the trace and, if the
     /// Scenario already has a browser, points its headers at the new Step.
-    pub async fn step_started(&self, scenario_id: &str, trace_id: &str, trace: &StepTrace) {
-        let session = {
+    pub async fn step_started(
+        &self,
+        scenario_id: &str,
+        step: usize,
+        trace_id: &str,
+        trace: &StepTrace,
+    ) {
+        let (session, recorder) = {
             let mut sessions = self.sessions.lock().await;
             let s = sessions
                 .entry(scenario_id.to_string())
@@ -332,17 +411,25 @@ impl Browser {
                     video: None,
                     clock: None,
                     cdp: None,
+                    step,
+                    recorder: None,
                 });
             s.trace = Some(trace.clone());
-            s.opened.then(|| s.name.clone())
+            s.step = step;
+            (s.opened.then(|| s.name.clone()), s.recorder.clone())
         };
-        if let Some(name) = session {
-            if let Err(e) = self.set_headers(&name, trace).await {
-                eprintln!(
-                    "hunt: cannot set trace headers on browser {name}: {}",
-                    e.message
-                );
-            }
+        if let Some(recorder) = recorder
+            && let Err(why) = recorder.step(step).await
+        {
+            self.lost_page_code(scenario_id, why).await;
+        }
+        if let Some(name) = session
+            && let Err(e) = self.set_headers(&name, trace).await
+        {
+            eprintln!(
+                "hunt: cannot set trace headers on browser {name}: {}",
+                e.message
+            );
         }
     }
 
@@ -353,9 +440,18 @@ impl Browser {
             name,
             opened: true,
             video,
+            recorder,
             ..
         }) = session
         {
+            if let (Some(recorder), Some(page_code)) = (recorder, &self.page_code) {
+                let recording = recorder.finish().await;
+                let mut recordings = page_code.recordings.lock().await;
+                // An earlier failure stands: what was lost then is not in the recording.
+                recordings
+                    .entry(scenario_id.to_string())
+                    .or_insert(recording);
+            }
             if let Some(path) = video {
                 match self.record(&name, &["stop"]).await {
                     Ok(_) if path.is_file() => self.videos.lock().await.push(Video {
@@ -424,21 +520,23 @@ impl Browser {
     /// The session for a Scenario, opening the browser (with the current
     /// Step's headers) on first use.
     async fn session(&self, scenario_id: &str) -> Result<String, RpcError> {
-        let (name, needs_open, trace) = {
+        let (name, needs_open, trace, step) = {
             let sessions = self.sessions.lock().await;
             let s = sessions
                 .get(scenario_id)
                 .ok_or_else(|| failure(format!("no running Scenario {scenario_id}")))?;
-            (s.name.clone(), !s.opened, s.trace.clone())
+            (s.name.clone(), !s.opened, s.trace.clone(), s.step)
         };
         if needs_open {
             if let Some(trace) = &trace {
                 self.set_headers(&name, trace).await?;
             }
+            let recorder = self.start_recorder(scenario_id, &name, step).await;
             let video = self.start_video(&name).await;
             if let Some(s) = self.sessions.lock().await.get_mut(scenario_id) {
                 s.opened = true;
                 s.video = video;
+                s.recorder = recorder;
             }
             self.apply_clock(scenario_id, &name).await?;
         }
@@ -477,11 +575,8 @@ impl Browser {
         if let Some(cdp) = cdp {
             return cdp.set(clock).await.map_err(failure);
         }
-        let data = self.exec(name, &["get".into(), "cdp-url".into()]).await?;
-        let url = data.get("cdpUrl").and_then(Value::as_str).ok_or_else(|| {
-            failure("agent-browser gave no DevTools URL, so the browser's clock cannot move".into())
-        })?;
-        let cdp = Cdp::connect(url, clock).await.map_err(failure)?;
+        let url = self.cdp_url(name).await?;
+        let cdp = Cdp::connect(&url, clock).await.map_err(failure)?;
         if let Some(s) = self.sessions.lock().await.get_mut(scenario_id) {
             s.cdp = Some(Arc::new(cdp));
         }
@@ -521,14 +616,7 @@ impl Browser {
                     .into(),
             ));
         }
-        let data = self
-            .exec(session, &["get".into(), "cdp-url".into()])
-            .await?;
-        let url = data
-            .get("cdpUrl")
-            .and_then(Value::as_str)
-            .ok_or_else(|| failure("agent-browser gave no DevTools URL".into()))?
-            .to_string();
+        let url = self.cdp_url(session).await?;
         let data = self.exec(session, &["tab".into(), "list".into()]).await?;
         let target = data
             .get("tabs")

@@ -185,7 +185,7 @@ impl<W: Write> MessageWriter<W> {
                     .iter()
                     .filter(|(_, d)| {
                         step.candidates.iter().any(|c| {
-                            c == &format!("{}  {}", d.pattern, d.location.as_deref().unwrap_or("")).trim()
+                            c == format!("{}  {}", d.pattern, d.location.as_deref().unwrap_or("")).trim()
                         })
                     })
                     .map(|(id, _)| id)
@@ -667,6 +667,7 @@ mod tests {
             pattern: "a".into(),
             location: Some(format!("{}/steps.ts:3:1", dir.display())),
             regex: false,
+            lines: None,
         }];
         let mut out = Vec::new();
         {

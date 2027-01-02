@@ -110,8 +110,14 @@ async function initialize(params: { protocolVersion: string; stepFiles: string[]
       pattern: describe(d),
       location: d.location ?? null,
       regex: d.pattern instanceof RegExp,
+      lines: linesOf(d),
     })),
   };
+}
+
+/** How many lines a definition has, for Mapping Runs. A function with a name is written somewhere else. */
+function linesOf({ fn }: StepDefinition): number {
+  return fn.name ? 1 : String(fn).split("\n").length;
 }
 
 // Scenario contexts by id, with the trace of the Step running in each.
@@ -196,8 +202,9 @@ function errorOf(e: unknown) {
   return { message: String(e), stack: null };
 }
 
-async function scenarioStart(info: ScenarioInfo) {
+async function scenarioStart({ trace, ...info }: ScenarioInfo & { trace?: StepTrace }) {
   const live = makeContext(info);
+  if (trace) live.trace = trace;
   contexts.set(info.id, live);
   for (const hook of registry.before) await hook(live.ctx);
   return null;

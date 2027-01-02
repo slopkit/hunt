@@ -1038,12 +1038,14 @@ name = "hunt-cli"
 version = "0.7.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "clap",
  "hunt-core",
  "hunt-remote",
  "hunt-server",
  "hunt-terminal",
+ "serde",
  "serde_json",
  "slopkit-analytics",
  "tokio",
@@ -1054,6 +1056,7 @@ name = "hunt-core"
 version = "0.7.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "futures-util",
  "getrandom 0.3.4",

@@ -35,6 +35,17 @@ pub fn new_trace_id() -> String {
     random_hex(16)
 }
 
+/// For the hooks that run before the first Step: as a Step's, without `hunt.step`.
+pub fn before(run_id: &str, trace_id: &str, scenario_id: &str) -> StepTrace {
+    let first = step(run_id, trace_id, scenario_id, 0);
+    let baggage = first
+        .baggage
+        .rsplit_once(',')
+        .map(|(rest, _)| rest.to_string())
+        .unwrap_or_default();
+    StepTrace { baggage, ..first }
+}
+
 /// Trace context for Step `index` of Scenario `scenario_id` in run `run_id`.
 pub fn step(run_id: &str, trace_id: &str, scenario_id: &str, index: usize) -> StepTrace {
     let span_id = random_hex(8);
@@ -78,7 +89,14 @@ mod tests {
         assert_eq!(t.traceparent, format!("00-{trace}-{}-01", t.span_id));
         assert_eq!(
             t.baggage,
-            format!("hunt.run=run1,hunt.trace={trace},hunt.scenario=features/a%20b.feature:12,hunt.step=3")
+            format!(
+                "hunt.run=run1,hunt.trace={trace},hunt.scenario=features/a%20b.feature:12,hunt.step=3"
+            )
+        );
+        let hooks = before("run1", &trace, "features/a b.feature:12").baggage;
+        assert_eq!(
+            hooks,
+            format!("hunt.run=run1,hunt.trace={trace},hunt.scenario=features/a%20b.feature:12")
         );
     }
 }

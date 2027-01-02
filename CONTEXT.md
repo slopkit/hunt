@@ -97,21 +97,25 @@ _Avoid_: database fixture, seed, test database
 ### Code mapping
 
 **Mapping Run**:
-A dedicated run that records which code each Step touched, so a code change can be traced to the Scenarios and Screens it affects. It runs one Scenario at a time (one Worker), so the Function Coverage of one Step's requests never mixes with another's. Running in parallel against isolated product processes is planned for Controlled Environments.
+A dedicated run that records which code each Step touched, so a code change can be traced to the Scenarios and Screens it affects. Scenarios that share a server run one at a time (one Worker), so the Function Coverage of one Step's requests never mixes with another's. Scenarios with servers of their own can run in parallel.
 _Avoid_: coverage run, profiling run, index build
 
 **Index**:
-The latest record of which files and functions each Scenario touched, built from Mapping Runs and kept with the main branch's runs.
+The latest record of which files, functions and style rules each Scenario touched, in the browser and in servers, built from Mapping Runs and kept with the main branch's runs.
 _Avoid_: coverage report, mapping table
 
 **Selection**:
-The Scenarios a merge request's run executes: those the Index maps to the change, plus every `@smoke` Scenario. When the Index cannot say, the Selection is the whole suite, and a nightly full run backstops it.
+The Scenarios a merge request's run executes: those the Index maps to the change, plus every `@smoke` Scenario, without those with a Result That Still Holds. When the Index cannot say, the Selection is the whole suite, and a nightly full run backstops it.
 _Avoid_: test impact analysis, subset, filter
+
+**Result That Still Holds**:
+A Scenario's pass from an earlier run, when nothing that the Scenario touches changed since. It counts as if it were from this run. A failure never holds.
+_Avoid_: cached result, skipped Scenario
 
 ### Output
 
 **Function Coverage**:
-The functions, grouped by file and service, that a Step's requests executed, as Stalker records them and rat stores them. A Mapping Run attaches it to each Step, and to the Screens and transitions those Steps lead to.
+The functions, grouped by file and service, that a Step executed: in servers as Stalker's Sensors record them, and in the browser as Hunt records them itself. A Mapping Run attaches it to each Step, and to the Screens and transitions those Steps lead to.
 _Avoid_: coverage report, trace, profile
 
 **Experience Map**:
@@ -181,5 +185,5 @@ The slopkit product that intercepts a process's or Environment's DNS and HTTP(S)
 _Avoid_: proxy, interceptor, MITM
 
 **Stalker**:
-The slopkit product that collects observability data from running software without the product team writing instrumentation code: traces, logs, metrics, continuous profiles, and which functions each request touched. It sends everything to rat for storage. Hunt reads Stalker's data from rat during Mapping Runs.
+The slopkit product that collects observability data from running software without the product team writing instrumentation code: traces, logs, metrics, continuous profiles, and which functions each request touched. It sends everything to rat for storage. In a Mapping Run its Sensors can send Function Coverage to Hunt directly.
 _Avoid_: collector (rat is the collector), tracer, profiler, APM agent

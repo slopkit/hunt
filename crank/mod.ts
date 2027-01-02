@@ -6,24 +6,33 @@
 import { define, ui, z, type Test } from "jsr:@slopkit/crank@^0.1";
 import { fetched } from "jsr:@slopkit/cram@^0.1";
 
+const picture = z.object({ screen: z.string(), state: z.string().nullish(), screenshot: z.string() });
 const outcome = z.object({
   scenario: z.object({ id: z.string().optional(), feature: z.string(), name: z.string() }),
   steps: z.array(z.object({ status: z.string(), step: z.object({ keyword: z.string(), text: z.string() }), error: z.object({ message: z.string() }).nullish() })),
   hook_error: z.object({ message: z.string() }).nullish(),
   duration_ms: z.number(),
+  screens: z.array(picture, { message: "the step needs Hunt 0.8 or newer" }),
 });
-const pictures = z.array(z.object({ screen: z.string(), state: z.string().nullish(), screenshot: z.string(), scenario_id: z.string().optional() }));
+const selection = z.object({ selected: z.array(z.string()), still: z.array(z.string()) });
 
-/** One line of `hunt run --json`, and the id of its Scenario. The last line is about the whole run, and gives nothing. */
-export function read(line: string): (Test & { readonly id: string | undefined }) | undefined {
+/** What `hunt run --json` says of one Scenario: how it ended, and the screens it showed. */
+export interface Played {
+  readonly test: Test;
+  readonly screens: readonly { readonly name: string; readonly path: string }[];
+}
+
+/** One line of `hunt run --json`. The last line is about the whole run, and gives nothing. */
+export function read(line: string): Played | undefined {
   const said: unknown = JSON.parse(line);
   if (typeof said !== "object" || said === null || !("scenario" in said)) return undefined;
-  const { scenario, steps, hook_error, duration_ms } = outcome.parse(said);
-  const { id } = scenario, name = `${scenario.feature} › ${scenario.name}`, seconds = duration_ms / 1000;
+  const { scenario, steps, hook_error, duration_ms, screens: seen } = outcome.parse(said);
+  const name = `${scenario.feature} › ${scenario.name}`, seconds = duration_ms / 1000;
+  const screens = seen.map((s) => ({ name: [s.screen, s.state].filter(Boolean).join(", "), path: s.screenshot }));
   const bad = steps.find((s) => s.status !== "passed" && s.status !== "skipped");
-  if (!bad && !hook_error) return { id, name, status: "pass", seconds };
+  if (!bad && !hook_error) return { test: { name, status: "pass", seconds }, screens };
   const at = bad ? `${bad.step.keyword.trim()} ${bad.step.text}: ${bad.error?.message ?? `the step is ${bad.status}`}` : "";
-  return { id, name, status: "fail", seconds, why: [at, hook_error?.message].filter(Boolean).join("\n") };
+  return { test: { name, status: "fail", seconds, why: [at, hook_error?.message].filter(Boolean).join("\n") }, screens };
 }
 
 /**
@@ -32,6 +41,11 @@ export function read(line: string): (Test & { readonly id: string | undefined })
  *
  * With `[server]` in hunt.toml and the secret HUNT_TOKEN in `env`, the run goes
  * to the Hosted Service too, which has the videos.
+ *
+ * `affected` plays what a change can affect, without the Scenarios that passed
+ * in an earlier run and that nothing since has touched. It needs to know which
+ * code each Scenario uses: a run of all of them on the default branch with
+ * `map`, each night, tells the Hosted Service. Without that it plays everything.
  */
 export const scenarios = define({
   name: "@slopkit/hunt/scenarios",
@@ -40,36 +54,40 @@ export const scenarios = define({
     folder: z.string().default(".").describe("With hunt.toml"),
     tags: z.string().default("").describe("Such as `@smoke and not @slow`. Without them, all Scenarios"),
     setup: z.string().default("").describe("A command that installs what the Steps need"),
-    workers: z.number().int().min(1).default(4),
+    serve: z.string().default("").describe("A command that starts the product, runs the command that it gets as arguments, and ends the product. For Scenarios that share one server"),
+    workers: z.number().int().min(1).default(4).describe("Scenarios at the same time. With `map`, hunt.toml says how many"),
     url: z.string().default("").describe("Where the product is, for the Steps in HUNT_ENVIRONMENT_URL"),
     version: z.string().default("").describe("Version or channel of Hunt to fetch. Without it, the one on the PATH"),
     affected: z.boolean().default(false).describe("Only what the change can affect, and what `always` says. The rest is counted, not played"),
+    map: z.boolean().default(false).describe("Plays all Scenarios, and records which code each of them uses, for `affected`"),
+    sensor: z.string().default("").describe("With `map`: version or channel of Stalker, which records the code of a Node or Bun server that the Steps start"),
     always: z.string().default("@smoke").describe("Tags of the Scenarios that every change plays"),
     environment: z.string().default("").describe("Name of the Environment that the product runs in, kept with the run at the Hosted Service"),
     screens: z.enum(["compare", "accept"]).default("compare").describe("What becomes of a Screen that is not in the Baseline: it fails, or it is taken in"),
     strict: z.boolean().default(true),
   },
-  run: ({ folder, tags, setup, workers, url, version, affected, always, environment, screens: unknown, strict }) => async (tools) => {
-    const { $, attempt, lines, read: file, show } = tools;
+  run: ({ folder, tags, setup, serve, workers, url, version, affected, map, sensor, always, environment, screens: unknown, strict }) => async (tools) => {
+    const { $, attempt, lines, show } = tools;
     if (setup) await $`cd ${folder} && sh -c ${setup}`;
     const hunt = version ? await fetched(tools, { app: "hunt", domain: "hunt.slopkit.dev", version, folder: `${folder}/.hunt/bin` }) : "hunt";
+    const stalker = map && sensor ? await fetched(tools, { app: "stalker", domain: "stalker.slopkit.dev", version: sensor, folder: `${folder}/.hunt/bin` }) : "";
     let chosen = "", of: number | undefined;
-    if (affected) {
+    if (affected && !map) {
       // Without a commit to compare with, everything can be affected.
       const list = JSON.parse(await $`cd ${folder} && mkdir -p .hunt/ci && ${hunt} list --json`) as unknown[];
       of = list.length;
-      const said = await $`cd ${folder}
+      const said = selection.parse(JSON.parse(await $`cd ${folder}
 base="\${PILE_BASE:-$(git merge-base HEAD origin/HEAD 2>/dev/null || true)}"
 if [ -n "$base" ]; then set -- --diff "$base...HEAD"; else set -- --full; fi
-${hunt} select "$@" --always ${always} --out .hunt/ci/selection.txt 2>&1`;
-      console.log(said);
-      if ((await attempt`test -s ${folder}/.hunt/ci/selection.txt`).code !== 0) {
+${hunt} select "$@" --always ${always} --out .hunt/ci/selection.txt --json`));
+      if (said.still.length > 0) show.note("Not played again", `${said.still.length} passed before, and nothing they use changed since`);
+      if (said.selected.length === 0) {
         show.tests("Scenarios", [], of);
         return { passed: 0, failed: 0 };
       }
       chosen = ".hunt/ci/selection.txt";
     }
-    const tests: Test[] = [], names = new Map<string, string>();
+    const tests: Test[] = [], seenBy = new Map<string, Set<string>>();
     let broke: unknown;
     try {
       // In a container the browser cannot make its own sandbox, and finds no fonts by itself.
@@ -83,32 +101,32 @@ if [ ! -e /etc/fonts/fonts.conf ] && [ -z "\${FONTCONFIG_FILE:-}" ]; then
   { echo '<fontconfig>'; for d in /nix/store/*/share/fonts; do echo "<dir>$d</dir>"; done; echo '<cachedir prefix="xdg">fontconfig</cachedir></fontconfig>'; } > "$FONTCONFIG_FILE"
 fi
 mkdir -p .hunt/ci
-set -- --json --workers ${workers} --messages .hunt/ci/messages.ndjson
+set -- --json --messages .hunt/ci/messages.ndjson
 [ ${unknown} = accept ] || set -- "$@" --ci
 [ -z ${tags} ] || set -- "$@" --tags ${tags}
 [ -z ${chosen} ] || set -- "$@" --scenarios-from ${chosen}
-exec ${hunt} run "$@"`) {
+if [ -z ${map ? "map" : ""} ]; then set -- "$@" --workers ${workers}; else set -- "$@" --map; fi
+set -- ${hunt} run "$@"
+[ -z ${stalker} ] || set -- ${stalker} run -- "$@"
+[ -z ${serve} ] || exec sh -c ${`${serve} "$@"`} serve "$@"
+exec "$@"`) {
         if (!line.startsWith("{")) continue;
         const now = read(line);
         if (!now) continue;
-        const { id, ...test } = now;
-        if (id) names.set(id, test.name);
+        const { test, screens } = now;
+        // Before the result: a run that is stopped keeps what it has shown until then.
+        for (const { name, path } of screens) {
+          const by = seenBy.get(name) ?? new Set();
+          seenBy.set(name, by.add(test.name));
+          show.screen(name, path, [...by]);
+        }
         tests.push(test);
-        console.log(`${now.status === "fail" ? "✗" : "✓"} ${now.name}`);
+        console.log(`${test.status === "fail" ? "✗" : "✓"} ${test.name}`);
         show.tests("Scenarios", tests, of);
       }
     } catch (error) {
       broke = error;
     }
-    const newest = (await attempt`cd ${folder} && ls -td .hunt/runs/*/ 2>/dev/null | head -n 1`).out;
-    const screens = new Map<string, { path: string; by: Set<string> }>();
-    if (newest) for (const s of await file(`${folder}/${newest}screens.json`, pictures).catch(() => [])) {
-      const name = [s.screen, s.state].filter(Boolean).join(", "), had = screens.get(name) ?? { path: s.screenshot, by: new Set() };
-      const by = names.get(s.scenario_id ?? "");
-      if (by) had.by.add(by);
-      screens.set(name, had);
-    }
-    for (const [name, { path, by }] of screens) show.screen(name, path, [...by]);
     // The result is that of the Scenarios, whatever becomes of the rest.
     let there = "";
     if (tests.length > 0 && (await attempt`[ -n "$HUNT_TOKEN" ] && grep -q '^\[server\]' ${folder}/hunt.toml`).code === 0) {
@@ -128,7 +146,7 @@ exec ${hunt} run "$@"`) {
   },
   options: { timeout: "1h" },
   views: {
-    setup: (f) => ui.stack(ui.input("Folder", f.folder), ui.input("Tags", f.tags), ui.input("Setup", f.setup), ui.input("At the same time", f.workers), ui.input("Address of the product", f.url), ui.choice("New Screens", f.screens, { compare: "Fail", accept: "Are taken in" }), ui.input("Version of Hunt", f.version), ui.input("Environment", f.environment)),
+    setup: (f) => ui.stack(ui.input("Folder", f.folder), ui.input("Tags", f.tags), ui.input("Setup", f.setup), ui.input("Starts the product", f.serve), ui.input("At the same time", f.workers), ui.input("Address of the product", f.url), ui.choice("New Screens", f.screens, { compare: "Fail", accept: "Are taken in" }), ui.input("Version of Hunt", f.version), ui.input("Environment", f.environment)),
     status: () => ui.text("Plays Scenarios against the product"),
   },
 });

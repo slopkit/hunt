@@ -44,7 +44,7 @@ The pages are [Topcoat](https://github.com/tokio-rs/topcoat) views with SlopKit 
 
 - Projects are listed in `deploy/hunt-server/deploy.nix`, one per repository with a Hunt suite, named after the repository (`demos/api` is `demos-api`). A project missing from the list gets 401.
 - Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse them all from `https://hunt-server.slopkit.dev/?token=<viewer token>`, or one at `/p/<project>/?token=<viewer token>`.
-- A repository in [Pile](https://code.slopkit.dev) has a write token of its own, listed in `own` in `deploy.nix`, because the code of all its Threads can read it. Solomon's is the CI variable `HUNT_SERVER_SOLOMON_TOKEN` here and the secret `HUNT_TOKEN` there. The read-only token is the shared one.
+- A repository in [Pile](https://code.slopkit.dev) has a write token of its own, listed in `own` in `deploy.nix`, because the code of all its Threads can read it. It is the CI variable `HUNT_SERVER_<NAME>_TOKEN` here and the secret `HUNT_TOKEN` there. The read-only token is the shared one.
 
 ## Connect a product
 
@@ -110,7 +110,7 @@ Built on every read from the newest 50 runs on the main branch, so a run limited
 
 - **Nodes**: Screens, each with its Screen States. A node shows the latest screenshot, its result (failed when its Scenario failed or its screenshot was a mismatch), the Scenarios that reach it, and the run it was last seen in.
 - **Edges**: for every Scenario, consecutive Screens reached are joined. The label is the Action Steps between them (for example `I sign up as "Ada"`), and an edge counts the runs that took it.
-- **Function Coverage**: when a run's `map.json` is uploaded, the newest one annotates matching nodes (`nodes[].{screen,state|id,coverage}`) and edges (`edges[].{from,to,coverage}`). Anything else in the file is kept but ignored. `hunt run --map` writes coverage as `service -> file -> functions` ([docs/mapping.md](mapping.md)); the page shows it as functions per service. Without it the map has no coverage and says so.
+- **Function Coverage**: when a run's `map.json` is uploaded, the newest one annotates matching nodes (`nodes[].{screen,state|id,services}`) and edges (`edges[].{from,to,services}`), with `service -> { files, functions }` ([docs/mapping.md](mapping.md)). Maps of Hunt before 0.8 have `coverage` there, and work too. Anything else in the file is kept as it is, for `hunt select`. Without it the map has no coverage and says so.
 
 ## The Run Overview
 

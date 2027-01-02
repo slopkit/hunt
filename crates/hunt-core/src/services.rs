@@ -175,7 +175,7 @@ impl HuntServices {
     ) {
         self.snapshots.step_started(scenario_id, index);
         self.browser
-            .step_started(scenario_id, trace_id, trace)
+            .step_started(scenario_id, index, trace_id, trace)
             .await;
     }
 

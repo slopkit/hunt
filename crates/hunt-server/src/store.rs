@@ -180,9 +180,22 @@ impl Store {
     }
 
     /// The Mapping Run's `map.json` as uploaded.
-    pub fn read_run_map(&self, project: &str, id: &str) -> Option<serde_json::Value> {
-        serde_json::from_slice(&std::fs::read(self.run_dir(project, id).join("map.json")).ok()?)
-            .ok()
+    pub fn read_run_map(&self, project: &str, id: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.run_dir(project, id).join("map.json")).ok()
+    }
+
+    /// Its Screens and the ways between them. What each Step covered is many megabytes, and not read.
+    pub fn read_run_graph(&self, project: &str, id: &str) -> Option<serde_json::Value> {
+        #[derive(serde::Deserialize)]
+        struct Graph {
+            #[serde(default)]
+            nodes: serde_json::Value,
+            #[serde(default)]
+            edges: serde_json::Value,
+        }
+        let Graph { nodes, edges } =
+            serde_json::from_slice(&self.read_run_map(project, id)?).ok()?;
+        Some(serde_json::json!({ "nodes": nodes, "edges": edges }))
     }
 }
 
