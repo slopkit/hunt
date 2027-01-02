@@ -19,7 +19,6 @@
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/runner.rs"; digest = "d72abd5488f01a4e6a0d2a57fc06f284bd17f2320b5d58b36ca421a0b32a81fb"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/services.rs"; digest = "a03179c128f64bbebb3ad7bd7eea76f86a2b239371b422ebb51d74fe6aad75af"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/snapshots.rs"; digest = "087c31cd1540b2f04c06cfeebf3668d133d377c66af281e1e21aa47bb9ead4a5"; }
-    { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/src/trace.rs"; digest = "5e8aeb8b5197e42fd3ac87eaa2ad376b676e9a9caf594fcfd9bd6e895592034f"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-core/tests/datasource_pg.rs"; digest = "01341a5c01d377abe134e0c8e735c9ec56e2764eacdc4cb636dfe4918eeaaec2"; }
     { policy = "rustfmt/rustfmt"; subject = "crates/hunt-remote/src/client.rs"; digest = "b43847633964319711de0c6fdd5f51f89f7df98eaf3e3c5fee0cc3dfcc95ff05"; }
   ];
