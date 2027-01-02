@@ -9,6 +9,12 @@ exclude = ["crates/hunt-assets"]
 edition = "2024"
 license = "EUPL-1.2"
 
+# One optimization pass over the whole program, instead of cargo's defaults (no
+# LTO, 16 units). docs/adr/2027-01-01-release-profile-adr.md has the numbers.
+[profile.release]
+lto = true
+codegen-units = 1
+
 # Full debug info is most of target/. Panics keep file and line for our own code.
 [profile.dev]
 debug = "line-tables-only"
