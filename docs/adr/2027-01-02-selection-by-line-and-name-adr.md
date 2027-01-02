@@ -28,7 +28,7 @@ Hunt also runs on every push now. Most pushes change a small part of what the pu
 
 ## Consequences
 
-- Of the same 40 merges, 16 play less than the whole suite, between 18 and 157 of 164 Scenarios. The rest change the database's tables, hooks of the Steps, or code that every page runs.
+- Of the same 40 merges, 12 play less than the whole suite, between 18 and 157 of 164 Scenarios. The rest change the database's tables, hooks of the Steps, or code that every page runs.
 - Names that a program puts together while it runs are not found as uses. What they belong to is usually used as a whole, and the nightly run plays everything.
 - The clone must have the indexed commit. In a shallow clone without it, everything plays.
 - A selection reads all source files once: about one second for Solomon.
