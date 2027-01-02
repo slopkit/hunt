@@ -8,6 +8,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -134,11 +135,17 @@ fn cached(
     let bytes = archive()?;
     verify(&bytes, hash)?;
     // Unpacked beside its place and renamed into it, so no other start ever
-    // sees half of it.
+    // sees half of it. The count keeps two threads that read the same
+    // nanosecond out of each other's directory.
+    static UNPACKED: AtomicUsize = AtomicUsize::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let tmp = cache.join(format!(".{}-{nanos}", std::process::id()));
+    let tmp = cache.join(format!(
+        ".{}-{nanos}-{}",
+        std::process::id(),
+        UNPACKED.fetch_add(1, Ordering::Relaxed)
+    ));
     let placed = unpack(&bytes, &tmp)
         .with_context(|| format!("cannot write the pages' assets to {}", tmp.display()))
         .and_then(|()| place(&tmp, &dir));
