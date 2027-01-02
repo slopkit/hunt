@@ -12,7 +12,7 @@ A Mapping Run knew what a server ran for each Step, from Stalker by way of rat. 
 
 - **Hunt asks Chromium.** During a Mapping Run it has a DevTools connection of its own to each Scenario's browser, next to the Adapter's. Chromium counts calls of functions (`Profiler`, precise coverage) and uses of style rules (`CSS`, rule usage); `Network` says which pictures and fonts a page loaded. The product needs no build for it and no script in its pages.
 - **A page is read before it is left.** Counts are gone when a tab moves to another page, and a navigation that has started cannot be held. So every page stops in `beforeunload`, from a world of its own that the product cannot see, until Hunt has read it. While a Step goes on, pages are also read twice a second, for workers and for tabs that close by themselves.
-- **Files are found by source map, or else by address.** Lines are only kept when the text is the very one in the repository. Otherwise the file counts as a whole, which plays too much and never too little.
+- **Files are found by source map, by their exact text, or else by address.** Lines are only kept when the text is the very one in the repository. Otherwise the file counts as a whole, which plays too much and never too little.
 - **The map has an outline:** the lines of every function that is known, whether it ran or not. Without it a changed line that no Scenario ran could be a function that nothing runs, or code outside functions that everything needs.
 - **Hunt takes Function Coverage directly** when no rat is named. It listens on a free port, names it in `STALKER_ENDPOINT` for the Step Hosts, and understands the two requests that Stalker's Sensors send. With a rat named, it is asked as before.
 

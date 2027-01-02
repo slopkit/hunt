@@ -79,7 +79,7 @@ impl Files {
     }
 
     /// The files that `path` can stand for. With its text, those with that very text, if there are
-    /// any: `true`. Otherwise those whose path ends with the whole of `path`, or the other way round: `false`.
+    /// any, also when a build gave them another name: `true`. Otherwise those whose path ends with the whole of `path`, or the other way round: `false`.
     fn find(&self, path: &str, text: Option<&str>) -> (Vec<String>, bool) {
         let mut parts: Vec<&str> = Vec::new();
         for part in path.split(['/', '\\']) {
@@ -89,9 +89,8 @@ impl Files {
                 part => parts.push(part),
             }
         }
-        let Some(named) = parts.last().and_then(|name| self.by_name.get(*name)) else {
-            return (Vec::new(), false);
-        };
+        let named = parts.last().and_then(|name| self.by_name.get(*name));
+        let named = named.map(Vec::as_slice).unwrap_or_default();
         let shared = |file: &str| {
             file.rsplit('/')
                 .zip(parts.iter().rev())
@@ -111,6 +110,21 @@ impl Files {
                         .collect(),
                     true,
                 );
+            }
+            // Such as `cart-3f9c2a.js` of `src/cart.js`.
+            let kind = parts.last().and_then(|name| name.rsplit_once('.')).map(|(_, kind)| kind);
+            let size = text.len() as u64;
+            let renamed = self.by_name.iter().filter(|(name, _)| size > 0 && name.rsplit_once('.').map(|(_, k)| k) == kind);
+            let same: Vec<String> = renamed
+                .flat_map(|(_, files)| files)
+                .filter(|f| {
+                    let at = self.root.join(f);
+                    std::fs::metadata(&at).is_ok_and(|m| m.len() == size) && std::fs::read(&at).is_ok_and(|t| t == text.as_bytes())
+                })
+                .cloned()
+                .collect();
+            if !same.is_empty() {
+                return (same, true);
             }
         }
         // A server may leave out the front of a file's path, or put something in front of it.
@@ -566,5 +580,14 @@ mod tests {
         let map = SourceMap { sources: vec![], contents: vec![], tokens: vec![] };
         let c = ran("/src/shims/locales.ts", Code { text: text.into(), map: Some(map) }, vec![], vec![], &files);
         assert!(c.unknown.is_empty());
+    }
+
+    #[test]
+    fn a_build_may_rename_a_file() {
+        let text = "export const cart = 1;\n";
+        let (_dir, files) = repo(&[("src/cart.js", text), ("src/cart.css", text), ("src/other.js", "export const cart = 2;\n")]);
+        assert_eq!(files.find("/assets/cart-3f9c2a.js", Some(text)), (vec!["src/cart.js".to_string()], true));
+        assert_eq!(files.find("/assets/cart-3f9c2a.js", Some("other();\n")), (vec![], false));
+        assert_eq!(files.find("/assets/cart-3f9c2a.js", None), (vec![], false));
     }
 }

@@ -15,10 +15,10 @@ Map: 5 Screens, 5 transitions, 14 Steps
 
 Hunt records what the pages run by itself; the product needs nothing. It asks Chromium which functions of each script and which rules of each stylesheet were used, and which pictures, fonts and other files were loaded. In the map this is the service `browser`. Hunt reads a page before it is left, so what a click does right before the next page opens counts too.
 
-A script or stylesheet is found in the repository by its source map, or else by its address. So:
+A script or stylesheet is found in the repository by its source map, or by its exact text, or else by its address. So:
 
 - **Serve source maps** in the build that the Mapping Run plays, for everything that is bundled, minified or compiled. Without them a bundle has no lines, and a change in any of its sources is a change of the whole file.
-- A file that is served as it is in the repository needs no source map.
+- A file that is served as it is in the repository needs no source map, also when its name gets a hash.
 - Scripts that are not from the repository (libraries from a CDN, the browser's own pages) are left out. The run says how many it could not place.
 
 Only the `agent-browser` Adapter on Chromium records this.
