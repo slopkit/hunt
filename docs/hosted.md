@@ -20,15 +20,27 @@ hunt serve --data /var/lib/hunt --listen 0.0.0.0:7430 \
 | `--main-branch` | the branch the Experience Map is built from, default `main` |
 | `--video-days N` (`HUNT_SERVER_VIDEO_DAYS`) | delete Scenario Videos this many days after upload, default 30; `0` keeps them |
 | `--font FILE` (`HUNT_SERVER_FONT`) | a font for the PNG Run Overview. System fonts are tried too |
-| `--assets DIR` (`HUNT_SERVER_ASSETS`) | the pages' asset bundle (stylesheets, scripts, fonts). Default: `assets` next to the binary |
-
-The pages are [Topcoat](https://github.com/tokio-rs/topcoat) views with SlopKit UI's Hunt theme. Their assets are a bundle written for the exact binary: the Nix package (and so the released binary) ships it as `bin/assets`. For a `cargo build`, run `scripts/bundle-assets.sh` once after building; without a bundle `hunt serve` stops and says so.
+| `--assets DIR\|FILE` (`HUNT_SERVER_ASSETS`) | the pages' stylesheets, scripts and fonts: a directory, or the release's bundle as a file. Default: see [the pages' assets](#the-pages-assets) |
+| `--assets-url URL` (`HUNT_SERVER_ASSETS_URL`) | where a release fetches its bundle from, for a mirror |
+| `--fetch-assets` | fetch the bundle if it is not here yet, and exit. Needs no `--project` |
 
 Put it behind TLS. Back up the data directory (media is only ever added; Scenario Videos expire). One server process per data directory.
 
+## The pages' assets
+
+The pages are [Topcoat](https://github.com/tokio-rs/topcoat) views with SlopKit UI's Hunt theme. Their stylesheets, scripts and fonts are a bundle written for the exact binary.
+
+**A release** (after 0.7.0) does not carry its bundle. The first `hunt serve` of a version fetches it (0.7 MB, one line on stderr), checks it against the SHA-256 in the binary and unpacks it to `$XDG_DATA_HOME/hunt/assets/<sha256>` (`~/.local/share/hunt/assets/<sha256>`). If `CRAM_DATA_HOME` is set, it takes the place of `$XDG_DATA_HOME`, as in cram. Later starts read it from there and need no network. Directories of older versions stay; delete them when no server of that version runs. If the connection fails or the server answers 429 or 5xx, it tries twice more, after 3 and 15 seconds; if the bundle still cannot be fetched, `hunt serve` stops and names the file. The fetch needs the system's CA certificates (`ca-certificates` on Debian), also from a mirror without TLS.
+
+- **Container image**: run `hunt serve --fetch-assets` while building it, with the `HOME` the container will have, so a new container starts without a network. `deploy/hunt-server/Dockerfile` does this. Without it every new container fetches the bundle, which takes about 1 to 5 seconds from the registry.
+- **No network**: bring the file `hunt serve` names, `https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fhunt/packages/generic/hunt/<version>/hunt-assets-<sha256>.tar.gz`, and pass it once with `--assets FILE`, or to every start. A missing file and another version's file are refused. The file is unpacked into the directory above, so that must be writable; if none is, unpack the file yourself and pass the directory with `--assets DIR`.
+- **A mirror**: serve it as `<URL>/<version>/hunt-assets-<sha256>.tar.gz` and set `HUNT_SERVER_ASSETS_URL=<URL>`. The `HTTPS_PROXY` variables work too.
+
+**The Nix package** `.#hunt` has the files in `bin/assets`, next to the binary, and fetches nothing. For a `cargo build`, run `scripts/bundle-assets.sh` once after building. A directory given with `--assets DIR` is used as it is, unchecked. Without any of these `hunt serve` stops and says so.
+
 ## SlopKit's instance
 
-`https://hunt-server.slopkit.dev` runs `hunt serve` for SlopKit's own projects. It is `deploy/hunt-server/` in this repository, deployed with SlopKit Push from `main` when that directory changes: the released `hunt` binary named in its `Dockerfile` (bump `HUNT_VERSION` after a release), a 20 GiB volume at `/data`, and DejaVu Sans for the PNG Run Overview.
+`https://hunt-server.slopkit.dev` runs `hunt serve` for SlopKit's own projects. It is `deploy/hunt-server/` in this repository, deployed with SlopKit Push from `main` when that directory changes: the released `hunt` binary named in its `Dockerfile` (bump `HUNT_VERSION` after a release; the image build fetches the pages' assets when the release needs them), a 20 GiB volume at `/data`, and DejaVu Sans for the PNG Run Overview.
 
 - Projects are listed in `deploy/hunt-server/deploy.nix`, one per repository with a Hunt suite, named after the repository (`demos/api` is `demos-api`). A project missing from the list gets 401.
 - Every project shares one write token, the `slopkit` group CI variable `HUNT_SERVER_TOKEN` (`HUNT_TOKEN` for `hunt run` and `hunt upload`), and one read-only token, `HUNT_SERVER_VIEWER_TOKEN`. Browse them all from `https://hunt-server.slopkit.dev/?token=<viewer token>`, or one at `/p/<project>/?token=<viewer token>`.

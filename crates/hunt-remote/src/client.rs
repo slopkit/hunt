@@ -1,6 +1,7 @@
 use std::io::Read;
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use crate::wire::{Receipt, Upload};
 
@@ -53,14 +54,7 @@ impl Client {
 
     fn http(&self) -> &reqwest::blocking::Client {
         self.http.get_or_init(|| {
-            crate::ensure_crypto_provider();
-            // Status codes are answers, not errors (callers read them); 120 s
-            // for a whole request; proxies from the environment.
-            reqwest::blocking::Client::builder()
-                .timeout(std::time::Duration::from_secs(120))
-                .user_agent(concat!("hunt/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .expect("the HTTP client's TLS backend is available")
+            http_client().expect("the HTTP client's TLS backend is available")
         })
     }
 
@@ -166,6 +160,73 @@ impl Client {
     }
 }
 
+fn http_client() -> reqwest::Result<reqwest::blocking::Client> {
+    crate::ensure_crypto_provider();
+    // Status codes are answers, not errors (callers read them); 120 s
+    // for a whole request; proxies from the environment.
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .user_agent(concat!("hunt/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
+
+/// GET a public file, at most `limit` bytes. `started` runs when the answer
+/// begins, with its size if the server names one. After a lost connection, a
+/// timeout (30 s for each try), a 429 or a 5xx it tries again, once for each of
+/// `waits`; `again` runs before such a wait. Blocking, like [`Client`]. Errors
+/// leave the URL to the caller.
+pub fn download(
+    url: &str,
+    limit: u64,
+    waits: &[Duration],
+    started: impl Fn(Option<u64>),
+    again: impl Fn(&anyhow::Error, Duration),
+) -> Result<Vec<u8>> {
+    // Without the system's CA certificates there is no client, not even for HTTP.
+    let http = http_client()?;
+    let mut waits = waits.iter();
+    loop {
+        let (error, may_pass) = match http.get(url).timeout(Duration::from_secs(30)).send() {
+            Ok(r) if r.status().as_u16() == 200 => {
+                started(r.content_length());
+                match read_limited(r, limit) {
+                    Err(e) if e.is::<std::io::Error>() => (e, true),
+                    done => return done,
+                }
+            }
+            Ok(r) => {
+                let status = r.status().as_u16();
+                (anyhow!("HTTP {status}"), status == 429 || status >= 500)
+            }
+            Err(e) => {
+                let may_pass = e.is_request() && !tls_refused(&e);
+                (e.without_url().into(), may_pass)
+            }
+        };
+        match waits.next() {
+            Some(&wait) if may_pass => {
+                again(&error, wait);
+                std::thread::sleep(wait);
+            }
+            _ => return Err(error),
+        }
+    }
+}
+
+/// Whether `e` is a certificate or an answer that rustls does not accept. It
+/// comes as `InvalidData`, inside other I/O errors whose `source()` skips it.
+fn tls_refused(e: &reqwest::Error) -> bool {
+    let mut next = std::error::Error::source(e);
+    while let Some(e) = next {
+        next = match e.downcast_ref::<std::io::Error>() {
+            Some(io) if io.kind() == std::io::ErrorKind::InvalidData => return true,
+            Some(io) => io.get_ref().map(|e| e as &dyn std::error::Error),
+            None => e.source(),
+        };
+    }
+    false
+}
+
 /// The body, refusing more than `limit` bytes.
 fn read_limited(r: reqwest::blocking::Response, limit: u64) -> Result<Vec<u8>> {
     let mut out = Vec::new();
@@ -231,6 +292,47 @@ mod tests {
         let r = Client::new(&url, "shop", "t").http().get(&url).send().unwrap();
         let err = read_limited(r, 4).unwrap_err();
         assert_eq!(err.to_string(), "the response body is larger than request limit: 4");
+    }
+
+    /// Downloads from a server that gives `replies` in turn and then goes
+    /// away: the result, and how many times it tried again (at most twice).
+    fn downloading(scheme: &str, replies: &[&'static str]) -> (Result<Vec<u8>, String>, u32) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("{scheme}://{}", listener.local_addr().unwrap());
+        let replies = replies.to_vec();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = write!(stream, "HTTP/1.1 {reply}");
+            }
+        });
+        let again = std::cell::Cell::new(0);
+        let waits = [Duration::from_millis(1); 2];
+        let got = download(&url, 9, &waits, |_| {}, |_, _| again.set(again.get() + 1));
+        (got.map_err(|e| format!("{e:#}")), again.get())
+    }
+
+    #[test]
+    fn a_download_is_tried_again_when_the_fault_may_pass() {
+        const OK: &str = "200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok";
+        const CUT: &str = "200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\no";
+        const BAD: &str = "502 Bad Gateway\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        const MANY: &str = "429 Too Many Requests\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        const NONE: &str = "404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        const LONG: &str = "200 OK\r\nconnection: close\r\ncontent-length: 10\r\n\r\n0123456789";
+
+        assert_eq!(downloading("http", &[BAD, MANY, OK]), (Ok(b"ok".to_vec()), 2));
+        assert_eq!(downloading("http", &[CUT, OK]), (Ok(b"ok".to_vec()), 1));
+        assert_eq!(downloading("http", &[BAD, BAD, BAD]), (Err("HTTP 502".into()), 2));
+        let (got, again) = downloading("http", &[]);
+        assert!(got.unwrap_err().contains("error sending request"));
+        assert_eq!(again, 2, "nobody listens");
+
+        assert_eq!(downloading("http", &[NONE]), (Err("HTTP 404".into()), 0));
+        assert_eq!(downloading("http", &[LONG]).1, 0, "too long");
+        // An answer that is no TLS fails like a certificate nobody vouches for.
+        assert_eq!(downloading("https", &[OK]).1, 0);
     }
 
     /// Callers make clients on async threads and send from `spawn_blocking`.

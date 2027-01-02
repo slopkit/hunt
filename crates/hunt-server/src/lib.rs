@@ -12,6 +12,7 @@
 //! Topcoat serves the pages (`html`) and the bundled assets; the JSON and
 //! media API are axum handlers mounted as Topcoat routes.
 
+pub mod assets;
 pub mod html;
 pub mod map;
 pub mod model;
@@ -78,10 +79,20 @@ pub struct ServeArgs {
     /// System font directories are loaded as well.
     #[arg(long = "font", env = "HUNT_SERVER_FONT", value_delimiter = ',')]
     pub fonts: Vec<PathBuf>,
-    /// The pages' asset bundle (stylesheets, scripts, fonts). Defaults to the
-    /// `assets` directory next to the executable.
-    #[arg(long, env = "HUNT_SERVER_ASSETS")]
+    /// The pages' stylesheets, scripts and fonts: a directory, or the bundle
+    /// of this release as a file (`hunt-assets-<sha256>.tar.gz`). Without it
+    /// a release fetches its bundle once and keeps it under
+    /// `$XDG_DATA_HOME/hunt/assets`, or `$CRAM_DATA_HOME/hunt/assets` if
+    /// that is set.
+    #[arg(long, env = "HUNT_SERVER_ASSETS", value_name = "DIR|FILE")]
     pub assets: Option<PathBuf>,
+    /// Where a release fetches its bundle from: `<URL>/<version>/hunt-assets-<sha256>.tar.gz`.
+    #[arg(long, env = "HUNT_SERVER_ASSETS_URL", value_name = "URL", default_value = assets::BASE_URL)]
+    pub assets_url: String,
+    /// Fetch the pages' assets if they are not here yet, and exit. For a
+    /// container image or a machine that will have no network later.
+    #[arg(long)]
+    pub fetch_assets: bool,
 }
 
 struct Auth {
@@ -173,7 +184,13 @@ impl ServeArgs {
 /// Binds, prints the address, and serves until the process stops.
 pub async fn serve(args: ServeArgs) -> Result<()> {
     let listen = args.listen;
-    let bundle = load_assets(args.assets.as_deref())?;
+    // Not in `spawn_blocking`: the allocator would give the catalog another
+    // arena, and every page then took 1 to 5 % more CPU time.
+    let bundle = assets::load(args.assets.as_deref(), &args.assets_url)?;
+    if args.fetch_assets {
+        println!("the pages' assets are in {}", bundle.dir().display());
+        return Ok(());
+    }
     let state = args.into_state()?;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -183,17 +200,6 @@ pub async fn serve(args: ServeArgs) -> Result<()> {
     std::io::stdout().flush().ok();
     topcoat::serve(listener, router(state, bundle)).await?;
     Ok(())
-}
-
-/// The asset bundle `hunt-assets` wrote for this binary.
-pub fn load_assets(dir: Option<&std::path::Path>) -> Result<AssetBundle> {
-    let found = match dir {
-        Some(d) => AssetBundle::load_dir(d),
-        None => AssetBundle::load(),
-    };
-    found.context(
-        "no asset bundle for the pages: build one with `hunt-assets <this binary> <its directory>/assets`, or pass --assets DIR",
-    )
 }
 
 /// The API: JSON and media, for `hunt upload` and scripts.
@@ -739,7 +745,7 @@ mod tests {
     use topcoat::router::{Body, Router};
 
     /// The pages' asset bundle, built once from this test binary.
-    fn assets() -> AssetBundle {
+    fn bundle() -> AssetBundle {
         static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let dir = DIR.get_or_init(|| {
             let dir =
@@ -772,8 +778,10 @@ mod tests {
             video_days: 30,
             fonts: vec![],
             assets: None,
+            assets_url: assets::BASE_URL.into(),
+            fetch_assets: false,
         };
-        (router(args.into_state().unwrap(), assets()), dir)
+        (router(args.into_state().unwrap(), bundle()), dir)
     }
 
     async fn call(

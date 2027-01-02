@@ -9,6 +9,10 @@ license.workspace = true
 anyhow = "1.0.105"
 axum = "0.8"
 base64 = "0.22"
+# Reads the asset bundle a release fetches (assets.rs). flate2 is in the tree
+# anyway, for resvg and MySQL; tar without its xattr support.
+flate2 = "1.1"
+tar = { version = "0.4.47", default-features = false }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 hunt-remote = { version = "0.7.0", path = "../hunt-remote" }
 hunt-terminal = { version = "0.7.0", path = "../hunt-terminal" }
