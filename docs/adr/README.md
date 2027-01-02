@@ -24,5 +24,7 @@ Accepted ADRs for SlopKit Hunt. Vocabulary: [`../../CONTEXT.md`](../../CONTEXT.m
 | [2026-12-30](./2026-12-30-release-closure-adr.md) | The release stays a glibc build and ships only the shared libraries it loads |
 | [2027-01-01](./2027-01-01-release-profile-adr.md) | The release is optimized as one unit (`lto`, one codegen unit) |
 | [2027-01-01](./2027-01-01-assets-on-demand-adr.md) | `hunt serve` fetches the pages' assets on first use |
+| [2027-01-02](./2027-01-02-browser-code-adr.md) | Hunt records the browser's code itself, and takes what Sensors send |
+| [2027-01-02](./2027-01-02-selection-by-line-and-name-adr.md) | `hunt select` decides by line, by name, and by what earlier runs found |
 
 Sibling products keep their own ADRs: `slopkit-jetlag`, `slopkit-decoy`, `slopkit-stalker`.

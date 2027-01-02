@@ -183,7 +183,7 @@ enum Command {
         /// Write no Snapshots: a missing one fails (for CI).
         #[arg(long)]
         ci: bool,
-        /// A Mapping Run: one Worker, then read each Step's Function Coverage from rat
+        /// A Mapping Run: record which code each Step uses, in the browser and in servers with a Stalker Sensor,
         /// and write `map.json` next to the run's other artifacts.
         #[arg(long, conflicts_with = "workers")]
         map: bool,
