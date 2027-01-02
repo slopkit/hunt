@@ -221,9 +221,14 @@ fn node_ref(v: &Value) -> Option<String> {
     }
 }
 
+fn covered(part: &Value) -> Option<&Value> {
+    part.get("coverage").or_else(|| part.get("services"))
+}
+
 /// Reads coverage off a Mapping Run's `map.json` without depending on more of
-/// its shape than `nodes[].{screen,state|id,coverage}` and
-/// `edges[].{from,to,coverage}`. Anything else is ignored.
+/// its shape than `nodes[].{screen,state|id,services}` and
+/// `edges[].{from,to,services}`. Maps of Hunt before 0.8 have the functions
+/// themselves there, as `coverage`. Anything else is ignored.
 fn annotate(
     map: &Value,
     nodes: &mut BTreeMap<String, (String, StateNode)>,
@@ -236,7 +241,7 @@ fn annotate(
         .flatten()
     {
         let key = node_ref(n).or_else(|| n.get("id").and_then(Value::as_str).map(String::from));
-        if let (Some(key), Some(cov)) = (key, n.get("coverage")) {
+        if let (Some(key), Some(cov)) = (key, covered(n)) {
             if let Some((_, node)) = nodes.get_mut(&key) {
                 node.coverage = Some(cov.clone());
             }
@@ -251,7 +256,7 @@ fn annotate(
         let (Some(from), Some(to), Some(cov)) = (
             e.get("from").and_then(node_ref),
             e.get("to").and_then(node_ref),
-            e.get("coverage"),
+            covered(e),
         ) else {
             continue;
         };
@@ -290,6 +295,14 @@ pub fn coverage_label(v: &Value) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("; ")
+        }
+        Value::Object(m)
+            if !m.is_empty() && m.values().all(|t| t.get("files").is_some_and(Value::is_u64)) =>
+        {
+            let service = |(name, t): (&String, &Value)| {
+                format!("{name}: {} functions in {} files", t["functions"], t["files"])
+            };
+            m.iter().map(service).collect::<Vec<_>>().join("; ")
         }
         Value::Object(m) => {
             if let Some(a) = m.get("functions").and_then(Value::as_array) {
@@ -456,6 +469,10 @@ mod tests {
         );
         assert_eq!(m.edges[0].coverage, Some(serde_json::json!(3)));
         assert_eq!(m.coverage_from.as_deref(), Some("r"));
+        let totals = serde_json::json!({"nodes": [{"screen": "a", "services": {"browser": {"files": 3, "functions": 7, "whole_files": 1}}}]});
+        let m = build("p", "main", std::slice::from_ref(&r), |_| Some(totals.clone()));
+        let label = coverage_label(m.screens[0].states[0].coverage.as_ref().unwrap());
+        assert_eq!(label, "browser: 7 functions in 3 files");
     }
 
     #[test]

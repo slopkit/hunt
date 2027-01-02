@@ -850,15 +850,20 @@ fn outcome_line(outcome: &ScenarioOutcome, screens: &[ScreenRecord]) -> String {
 
 /// What a product that the Steps start needs for its Sensor.
 fn sensor_env(config: &Config, url: &str) -> Vec<(String, String)> {
-    [("STALKER_ENDPOINT", url.to_string()), ("STALKER_COVERAGE", "1".into()), ("STALKER_COVERAGE_KEYS", config.mapping.keys.join(","))]
+    [("STALKER_ENDPOINT", url.to_string()), ("STALKER_COVERAGE", "1".into()), ("STALKER_COVERAGE_BACKGROUND", "1".into()), ("STALKER_COVERAGE_KEYS", config.mapping.keys.join(","))]
         .map(|(k, v)| (k.to_string(), v))
         .to_vec()
 }
 
 /// Brings together what the Sensors sent and what the browsers ran.
 async fn mapping_run(config: &Config, services: &HuntServices, run_id: &str, outcomes: &[ScenarioOutcome], screens: &[ScreenRecord], definitions: &[StepDefinition], receiver: Option<Receiver>) -> Result<mapping::Map> {
+    let mut startup = mapping::Coverage::default();
     let mut coverage = match receiver {
-        Some(receiver) => receiver.finish(Duration::from_millis(config.mapping.settle_ms)).await,
+        Some(receiver) => {
+            let (found, before) = receiver.finish(Duration::from_millis(config.mapping.settle_ms)).await;
+            startup = before;
+            found
+        }
         None => {
             let key = match &config.mapping.write_key_env {
                 Some(var) => Some(std::env::var(var).with_context(|| format!("{var} (write_key_env) is not set"))?),
@@ -873,7 +878,7 @@ async fn mapping_run(config: &Config, services: &HuntServices, run_id: &str, out
     for (step, found) in &steps {
         coverage.entry(step.clone()).or_default().merge(found);
     }
-    for found in coverage.values_mut() {
+    for found in coverage.values_mut().chain([&mut startup]) {
         found.relative_to(files.root());
     }
     let (recordings, library) = services.browser.take_page_code().await;
@@ -892,6 +897,7 @@ async fn mapping_run(config: &Config, services: &HuntServices, run_id: &str, out
     let mut map = mapping::build(run_id, outcomes, screens, &coverage);
     map.workers = config.mapping.workers;
     map.commit = files.commit();
+    map.startup = startup;
     map.outline(page_files::BROWSER, pages.outline, files.root());
     map.outline(mapping::STEPS, step_outline, files.root());
     for s in &mut map.scenarios {
@@ -901,7 +907,7 @@ async fn mapping_run(config: &Config, services: &HuntServices, run_id: &str, out
         }
     }
     if !pages.unknown.is_empty() {
-        let some = pages.unknown.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        let some = pages.unknown.iter().take(5).map(|p| p.chars().take(80).collect()).collect::<Vec<String>>().join(", ");
         eprintln!("hunt: {} script(s) or stylesheet(s) are no file of the repository, and have no source map that leads to one: {some}", pages.unknown.len());
     }
     Ok(map)

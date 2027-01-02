@@ -331,7 +331,8 @@ async fn load_index(config: &Config, args: &Args) -> Option<Index> {
         let Some(list) = client.get_text(&format!("runs?branch={branch}"))? else { return Ok(None) };
         let mut runs: Vec<serde_json::Value> = serde_json::from_str(&list)?;
         runs.sort_by_key(|r| std::cmp::Reverse(r["uploaded_at_ms"].as_u64().unwrap_or(0)));
-        for r in runs.iter().take(20) {
+        // An older service does not say which runs have a map.
+        for r in runs.iter().filter(|r| r["has_map"] != false).take(20) {
             let Some(id) = r["id"].as_str() else { continue };
             if let Some(text) = client.get_text(&format!("runs/{id}/map.json"))?
                 && let Some(i) = Index::parse_with(&text, &prefixes) {

@@ -176,7 +176,11 @@ fn place(path: &str, code: Option<&Code>, parts: &BTreeSet<Part>, files: &Files)
     // The code of a module outside all functions. It belongs to whoever loads the file.
     let module = |p: &Part| p.start == 0 && p.end >= length && p.name.is_empty();
     if let Some(map) = &code.map {
-        return mapped(map, &lines, parts.iter().filter(|p| !module(p)), files);
+        let found = mapped(map, &lines, parts.iter().filter(|p| !module(p)), files);
+        // The map of a module without code of its own may name no source.
+        if !(found.exact.is_empty() && found.whole.is_empty()) {
+            return found;
+        }
     }
     let (found, exact) = files.find(path, Some(&code.text));
     if !exact {
@@ -553,5 +557,14 @@ mod tests {
             !c.outline.contains_key("docs/src/b.ts"),
             "the one with the same text is meant"
         );
+    }
+
+    #[test]
+    fn a_source_map_that_names_nothing_leaves_the_address() {
+        let text = "export {};\n";
+        let (_dir, files) = repo(&[("src/shims/locales.ts", "export type A = 1;\n")]);
+        let map = SourceMap { sources: vec![], contents: vec![], tokens: vec![] };
+        let c = ran("/src/shims/locales.ts", Code { text: text.into(), map: Some(map) }, vec![], vec![], &files);
+        assert!(c.unknown.is_empty());
     }
 }

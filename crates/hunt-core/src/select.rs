@@ -39,6 +39,9 @@ pub struct Index {
     /// File -> first and last line of its functions.
     #[serde(default)]
     pub outline: BTreeMap<String, BTreeSet<(u32, u32)>>,
+    /// What ran before the first Scenario, in a product that serves several of them. All need it.
+    #[serde(default)]
+    pub startup: IndexEntry,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -109,31 +112,37 @@ impl Index {
                 ..IndexEntry::default()
             };
             for step in s.get("steps").and_then(|x| x.as_array()).into_iter().flatten() {
-                let Some(cov) = step.get("coverage").and_then(|c| c.as_object()) else { continue };
-                for (service, files) in cov {
-                    let prefix = prefixes.get(service).map(String::as_str).unwrap_or("");
-                    for (file, f) in files.as_object().into_iter().flatten() {
-                        let path = norm(&format!("{prefix}{file}"));
-                        let fns = f.get("functions").and_then(|x| x.as_array()).cloned().unwrap_or_default();
-                        let whole = fns.is_empty() && f.get("granularity").and_then(|g| g.as_str()) != Some("function");
-                        let list = if whole { &mut entry.files } else { &mut entry.loaded };
-                        if !list.contains(&path) {
-                            list.push(path.clone());
-                        }
-                        for func in fns {
-                            entry.functions.push(IndexFunction {
-                                file: path.clone(),
-                                name: func.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
-                                start_line: func.get("line").and_then(|n| n.as_u64()).map(|n| n as u32),
-                                end_line: func.get("endLine").and_then(|n| n.as_u64()).map(|n| n as u32),
-                            });
-                        }
-                    }
-                }
+                entry.add(step.get("coverage"), prefixes);
             }
             idx.scenarios.push(entry);
         }
+        idx.startup.add(v.get("startup"), prefixes);
         Some(idx)
+    }
+}
+
+impl IndexEntry {
+    /// Adds the `coverage` of a map: service, then file.
+    fn add(&mut self, coverage: Option<&serde_json::Value>, prefixes: &BTreeMap<String, String>) {
+        for (service, files) in coverage.and_then(|c| c.as_object()).into_iter().flatten() {
+            let prefix = prefixes.get(service).map(String::as_str).unwrap_or("");
+            for (file, f) in files.as_object().into_iter().flatten() {
+                let path = norm(&format!("{prefix}{file}"));
+                let fns = f.get("functions").and_then(|x| x.as_array()).map(Vec::as_slice).unwrap_or_default();
+                let whole = fns.is_empty() && f.get("granularity").and_then(|g| g.as_str()) != Some("function");
+                let list = if whole { &mut self.files } else { &mut self.loaded };
+                if !list.contains(&path) {
+                    list.push(path.clone());
+                }
+                let line = |f: &serde_json::Value, k: &str| f.get(k).and_then(|n| n.as_u64()).map(|n| n as u32);
+                self.functions.extend(fns.iter().map(|f| IndexFunction {
+                    file: path.clone(),
+                    name: f.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                    start_line: line(f, "line"),
+                    end_line: line(f, "endLine"),
+                }));
+            }
+        }
     }
 }
 
@@ -276,7 +285,8 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
         needs_index = true;
         let Some(index) = index else { continue };
         let mapping: Vec<&IndexEntry> = index.scenarios.iter().filter(|e| entry_maps(e, &ch.path)).collect();
-        if mapping.is_empty() {
+        let startup = Some(&index.startup).filter(|e| entry_maps(e, &ch.path));
+        if mapping.is_empty() && startup.is_none() {
             if steps {
                 return full(d, format!("{} changed, and the index does not know which Scenarios use its Steps", ch.path));
             }
@@ -291,6 +301,9 @@ pub fn decide(candidates: &[Candidate], index: Option<&Index>, changes: &[Change
         let hit = Hit::of(index, &mapping, ch, hunks.as_deref());
         if steps && matches!(hit, Hit::File) {
             return full(d, format!("{} changed outside its Step definitions", ch.path));
+        }
+        if startup.is_some_and(|e| (mapping.is_empty() || hit != Hit::File) && hit.touches(e, &ch.path)) {
+            return full(d, format!("the change in {} is in code that the product runs when it starts", ch.path));
         }
         let hits: Vec<&&IndexEntry> = mapping.iter().filter(|e| hit.touches(e, &ch.path)).collect();
         let total = index.scenarios.len();
@@ -402,7 +415,7 @@ impl Hit {
     fn of(index: &Index, mapping: &[&IndexEntry], ch: &Change, hunks: Option<&[&Hunk]>) -> Hit {
         let Some(hunks) = hunks.filter(|h| !h.is_empty()) else { return Hit::File };
         let mut known: BTreeSet<(u32, u32)> = index.outline.get(&ch.path).cloned().unwrap_or_default();
-        known.extend(mapping.iter().flat_map(|e| &e.functions).filter(|f| norm(&f.file) == ch.path).filter_map(lines_of));
+        known.extend(mapping.iter().copied().chain([&index.startup]).flat_map(|e| &e.functions).filter(|f| norm(&f.file) == ch.path).filter_map(lines_of));
         let css = is_css(&ch.path);
         let mut out = BTreeSet::new();
         for h in hunks {
@@ -533,6 +546,7 @@ mod tests {
             version: 1,
             commit: None,
             outline: BTreeMap::new(),
+            startup: IndexEntry::default(),
             scenarios: vec![
                 entry("f/a.feature", "smoke", &["src/app.ts"]),
                 entry("f/a.feature", "signup", &["src/signup.ts", "src/app.ts"]),
@@ -723,6 +737,22 @@ mod tests {
             decide(&suite(), Some(&idx), &[new()], &p).selected.len()
         };
         assert_eq!((with(&[]), with(&["fresh"])), (1, 4));
+    }
+
+    #[test]
+    fn what_runs_when_the_product_starts_is_for_everyone() {
+        let mut idx = functions("src/util.ts");
+        let f = |file: &str, a, b| IndexFunction { file: file.into(), name: "f".into(), start_line: Some(a), end_line: Some(b) };
+        idx.startup.functions = vec![f("src/main.ts", 5, 9), f("src/util.ts", 90, 99)];
+        let mode = |file: &str, at: &str| {
+            let p = Params { shared_ratio: 1.0, ..Params::default() };
+            let d = decide(&suite(), Some(&idx), &[diff(file, &[(at, "-a();\n+b();")])], &p);
+            (d.mode, d.unmapped.len())
+        };
+        assert_eq!(mode("src/main.ts", "-7 +7"), (Mode::Full, 0));
+        assert_eq!(mode("src/util.ts", "-95 +95"), (Mode::Full, 0));
+        assert_eq!(mode("src/util.ts", "-25 +25"), (Mode::Selected, 0));
+        assert_eq!(mode("src/util.ts", "-80 +80"), (Mode::Selected, 0), "outside functions: those that use the file");
     }
 
     #[test]

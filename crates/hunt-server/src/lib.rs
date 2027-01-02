@@ -603,7 +603,7 @@ async fn list_runs(
         .map(|r| {
             serde_json::json!({
                 "id": r.id, "branch": r.branch, "commit": r.commit, "uploaded_at_ms": r.uploaded_at_ms,
-                "status": r.status(), "totals": r.totals(),
+                "status": r.status(), "totals": r.totals(), "has_map": r.has_map,
             })
         })
         .collect();
@@ -634,7 +634,7 @@ async fn run_map_json(
 ) -> Response {
     check!(s, project, headers, q.0, Need::Read);
     match s.store.read_run_map(&project, &id) {
-        Some(m) => Json(m).into_response(),
+        Some(m) => ([(header::CONTENT_TYPE, "application/json")], m).into_response(),
         None => err(StatusCode::NOT_FOUND, "this run has no map.json"),
     }
 }
@@ -649,7 +649,7 @@ pub(crate) fn build_map(
         .cloned()
         .unwrap_or_else(|| s.main_branch.clone());
     map::build(project, &branch, &s.store.runs(project), |r| {
-        s.store.read_run_map(project, &r.id)
+        s.store.read_run_graph(project, &r.id)
     })
 }
 

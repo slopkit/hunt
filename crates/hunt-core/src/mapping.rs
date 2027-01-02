@@ -97,9 +97,13 @@ fn relative_to<T>(files: &mut BTreeMap<String, T>, root: &std::path::Path) {
 #[serde(rename_all = "camelCase")]
 pub struct FunctionCov {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_column: Option<u64>,
     #[serde(default)]
     pub count: f64,
@@ -391,6 +395,9 @@ pub struct Map {
     /// Step transitions between them.
     pub edges: Vec<Edge>,
     pub totals: BTreeMap<String, ServiceTotals>,
+    /// What ran before the first Scenario, in a product that serves several of them.
+    #[serde(skip_serializing_if = "Coverage::is_empty")]
+    pub startup: Coverage,
     /// First and last line of every function that is known, whether it ran or not, by service
     /// and file. Only for services that can tell.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -429,8 +436,10 @@ pub struct Node {
     pub state: Option<String>,
     /// `scenario-id:step` of each Step that reached it.
     pub reached_by: Vec<String>,
-    /// What the Steps that led here (back to the previous Screen) covered, merged.
+    /// How much the Steps that led here (back to the previous Screen) covered together.
     pub services: BTreeMap<String, ServiceTotals>,
+    /// The functions themselves are in the file once, at the Steps.
+    #[serde(skip)]
     pub coverage: Coverage,
 }
 
@@ -441,6 +450,7 @@ pub struct Edge {
     pub to: String,
     pub traversals: Vec<Traversal>,
     pub services: BTreeMap<String, ServiceTotals>,
+    #[serde(skip)]
     pub coverage: Coverage,
 }
 
@@ -548,7 +558,7 @@ pub fn build(
             e
         })
         .collect();
-    Map { version: 1, run: run_id.to_string(), commit: None, workers: 1, scenarios, nodes, edges, totals: total.summary(), outline: BTreeMap::new() }
+    Map { version: 1, run: run_id.to_string(), commit: None, workers: 1, scenarios, nodes, edges, totals: total.summary(), startup: Coverage::default(), outline: BTreeMap::new() }
 }
 
 impl Map {
