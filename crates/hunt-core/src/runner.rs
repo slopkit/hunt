@@ -117,6 +117,7 @@ pub async fn run_scenario(
             "tags": scenario.tags,
             "runId": run_id,
             "traceId": trace_id,
+            "trace": trace::before(run_id, &trace_id, &scenario.id),
         }),
         step_timeout,
     )

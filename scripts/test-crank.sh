@@ -52,8 +52,11 @@ export const all = workflow("All").step({ play: scenarios({ workers: 2, environm
 export const change = workflow("Change").step({ play: scenarios({ workers: 2, affected: true }, kept) });
 export const nothing = workflow("Nothing").step({ play: scenarios({ affected: true, always: "@none" }) });
 export const nightly = workflow("Nightly").step({ play: scenarios({ map: true }, kept) });
+export const served = workflow("Served").step({ play: scenarios({ serve: "./serve.sh", tags: "@smoke" }) });
 export const loose = workflow("Loose").step({ play: scenarios({ strict: false, tags: "not @smoke" }) });
 TS
+printf '#!/bin/sh\necho "the product starts"\nHUNT_SERVED=yes "$@"\nset -- $?\necho "the product ends"\nexit "$1"\n' >serve.sh
+chmod +x serve.sh
 crank sync
 crank check
 HUNT_TOKEN="$HUNT_TOKEN" hunt run >/dev/null
@@ -90,6 +93,7 @@ export CRANK_EARLIER="$work/earlier.json"
 echo more >>README.md && git commit -qam "More words"
 plays change "1 passed before, and nothing they use changed since" '{"passed":0,"failed":0}' "a Scenario that passed is not played again"
 unset CRANK_EARLIER
+plays served "Scenarios" '{"passed":1,"failed":0}' "a product that is started around the run"
 plays nightly "Scenarios" '{"passed":2,"failed":0}' "a run with a map"
 grep -l '"has_map": *true' "$work"/data/projects/shop/runs/*/run.json >/dev/null || { echo "FAIL: the map is not at the Hosted Service"; exit 1; }
 ok "the map is at the Hosted Service"

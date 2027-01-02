@@ -54,6 +54,7 @@ export const scenarios = define({
     folder: z.string().default(".").describe("With hunt.toml"),
     tags: z.string().default("").describe("Such as `@smoke and not @slow`. Without them, all Scenarios"),
     setup: z.string().default("").describe("A command that installs what the Steps need"),
+    serve: z.string().default("").describe("A command that starts the product, runs the command that it gets as arguments, and ends the product. For Scenarios that share one server"),
     workers: z.number().int().min(1).default(4).describe("Scenarios at the same time. With `map`, hunt.toml says how many"),
     url: z.string().default("").describe("Where the product is, for the Steps in HUNT_ENVIRONMENT_URL"),
     version: z.string().default("").describe("Version or channel of Hunt to fetch. Without it, the one on the PATH"),
@@ -65,7 +66,7 @@ export const scenarios = define({
     screens: z.enum(["compare", "accept"]).default("compare").describe("What becomes of a Screen that is not in the Baseline: it fails, or it is taken in"),
     strict: z.boolean().default(true),
   },
-  run: ({ folder, tags, setup, workers, url, version, affected, map, sensor, always, environment, screens: unknown, strict }) => async (tools) => {
+  run: ({ folder, tags, setup, serve, workers, url, version, affected, map, sensor, always, environment, screens: unknown, strict }) => async (tools) => {
     const { $, attempt, lines, show } = tools;
     if (setup) await $`cd ${folder} && sh -c ${setup}`;
     const hunt = version ? await fetched(tools, { app: "hunt", domain: "hunt.slopkit.dev", version, folder: `${folder}/.hunt/bin` }) : "hunt";
@@ -105,8 +106,10 @@ set -- --json --messages .hunt/ci/messages.ndjson
 [ -z ${tags} ] || set -- "$@" --tags ${tags}
 [ -z ${chosen} ] || set -- "$@" --scenarios-from ${chosen}
 if [ -z ${map ? "map" : ""} ]; then set -- "$@" --workers ${workers}; else set -- "$@" --map; fi
-[ -z ${stalker} ] || exec ${stalker} run -- ${hunt} run "$@"
-exec ${hunt} run "$@"`) {
+set -- ${hunt} run "$@"
+[ -z ${stalker} ] || set -- ${stalker} run -- "$@"
+[ -z ${serve} ] || exec sh -c ${`${serve} "$@"`} serve "$@"
+exec "$@"`) {
         if (!line.startsWith("{")) continue;
         const now = read(line);
         if (!now) continue;
@@ -143,7 +146,7 @@ exec ${hunt} run "$@"`) {
   },
   options: { timeout: "1h" },
   views: {
-    setup: (f) => ui.stack(ui.input("Folder", f.folder), ui.input("Tags", f.tags), ui.input("Setup", f.setup), ui.input("At the same time", f.workers), ui.input("Address of the product", f.url), ui.choice("New Screens", f.screens, { compare: "Fail", accept: "Are taken in" }), ui.input("Version of Hunt", f.version), ui.input("Environment", f.environment)),
+    setup: (f) => ui.stack(ui.input("Folder", f.folder), ui.input("Tags", f.tags), ui.input("Setup", f.setup), ui.input("Starts the product", f.serve), ui.input("At the same time", f.workers), ui.input("Address of the product", f.url), ui.choice("New Screens", f.screens, { compare: "Fail", accept: "Are taken in" }), ui.input("Version of Hunt", f.version), ui.input("Environment", f.environment)),
     status: () => ui.text("Plays Scenarios against the product"),
   },
 });

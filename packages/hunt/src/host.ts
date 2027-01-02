@@ -202,8 +202,9 @@ function errorOf(e: unknown) {
   return { message: String(e), stack: null };
 }
 
-async function scenarioStart(info: ScenarioInfo) {
+async function scenarioStart({ trace, ...info }: ScenarioInfo & { trace?: StepTrace }) {
   const live = makeContext(info);
+  if (trace) live.trace = trace;
   contexts.set(info.id, live);
   for (const hook of registry.before) await hook(live.ctx);
   return null;

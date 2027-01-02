@@ -13,7 +13,7 @@ Both sides send requests. The core does not wait for one exchange to finish befo
 | Method | Params | Result |
 |---|---|---|
 | `initialize` | `{ protocolVersion, stepFiles: string[] }` | `{ protocolVersion, runtime, definitions: [{ keyword, pattern, location, lines }] }` |
-| `scenario.start` | `{ id, feature, name, tags, runId, traceId }` | `null`. Runs `Before` hooks. |
+| `scenario.start` | `{ id, feature, name, tags, runId, traceId, trace }` | `null`. Runs `Before` hooks. |
 | `step.run` | `{ scenarioId, index, keyword, type, text, docString?, table?, trace, captureValue? }` | `{ status, durationMs, error?: { message, stack }, candidates?, definition?, arguments?, value? }` |
 | `scenario.end` | `{ id }` | `null`. Runs `After` hooks. An error fails the Scenario. |
 | `shutdown` | `null` | `null`, then the host exits. |
@@ -24,7 +24,7 @@ Steps are matched in the host, using Cucumber Expressions or regular expressions
 
 ## Trace context
 
-The core gives every Scenario run one W3C trace id and every Step a new span id. `step.run.trace` is `{ traceId, spanId, traceparent, baggage }`, and `baggage` is `hunt.run=<run>,hunt.trace=<trace id>,hunt.scenario=<scenario id>,hunt.step=<index>`. `hunt.trace` has a fixed length, so it is the entry to match on with a substring test: `hunt.scenario=x.feature:1` is a prefix of `x.feature:12`. In the SDK, `ctx.trace` and `ctx.traceHeaders()` expose it, and `ctx.fetch` adds it to requests, merging with any `baggage` the Step sets. Decoy Rules for Stubs match on `hunt.trace`, and Stalker files Function Coverage under the same entries.
+The core gives every Scenario run one W3C trace id and every Step a new span id. `step.run.trace` is `{ traceId, spanId, traceparent, baggage }`, and `baggage` is `hunt.run=<run>,hunt.trace=<trace id>,hunt.scenario=<scenario id>,hunt.step=<index>`. `scenario.start.trace` is the same without `hunt.step`, for `Before` hooks. `hunt.trace` has a fixed length, so it is the entry to match on with a substring test: `hunt.scenario=x.feature:1` is a prefix of `x.feature:12`. In the SDK, `ctx.trace` and `ctx.traceHeaders()` expose it, and `ctx.fetch` adds it to requests, merging with any `baggage` the Step sets. Decoy Rules for Stubs match on `hunt.trace`, and Stalker files Function Coverage under the same entries.
 
 ## Host → core
 
