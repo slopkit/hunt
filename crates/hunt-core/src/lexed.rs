@@ -20,7 +20,12 @@ enum Mode {
     Code(usize),
     Comment(usize),
     /// What ends it, whether it can go over lines, and the line where it began.
-    Text { end: Vec<char>, raw: bool, template: bool, from: usize },
+    Text {
+        end: Vec<char>,
+        raw: bool,
+        template: bool,
+        from: usize,
+    },
 }
 
 pub fn lines(text: &str, rust: bool) -> Vec<Line> {
@@ -40,7 +45,9 @@ pub fn lines(text: &str, rust: bool) -> Vec<Line> {
             let c = chars[i];
             let next = chars.get(i + 1).copied().unwrap_or(' ');
             let depth = modes.len();
-            match modes.last_mut().expect("the first mode stays") {
+            // The first mode stays.
+            let Some(mode) = modes.last_mut() else { break };
+            match mode {
                 Mode::Comment(deep) => {
                     now.code.push(' ');
                     if c == '*' && next == '/' {
@@ -56,7 +63,9 @@ pub fn lines(text: &str, rust: bool) -> Vec<Line> {
                         *deep += 1;
                     }
                 }
-                Mode::Text { end, raw, template, .. } => {
+                Mode::Text {
+                    end, raw, template, ..
+                } => {
                     let (raw, template) = (*raw, *template);
                     if c == '\\' && !raw {
                         literal.push(c);
@@ -112,7 +121,8 @@ pub fn lines(text: &str, rust: bool) -> Vec<Line> {
                         i += skip;
                         continue;
                     }
-                    if !rust && c == '/' && (last == ' ' || "(,=:[!&|?{};+-*%<>~^n".contains(last)) {
+                    if !rust && c == '/' && (last == ' ' || "(,=:[!&|?{};+-*%<>~^n".contains(last))
+                    {
                         i = after_regex(&chars, i);
                         now.code.push_str("/ /");
                         last = '/';
@@ -121,7 +131,11 @@ pub fn lines(text: &str, rust: bool) -> Vec<Line> {
                     now.code.push(c);
                     if !c.is_whitespace() {
                         // `return /x/`, but not `n / 2`.
-                        last = if c == 'n' && !now.code.ends_with("return") { 'x' } else { c };
+                        last = if c == 'n' && !now.code.ends_with("return") {
+                            'x'
+                        } else {
+                            c
+                        };
                     }
                 }
             }
@@ -129,7 +143,12 @@ pub fn lines(text: &str, rust: bool) -> Vec<Line> {
         }
         match modes.last() {
             // A text in quotes ends with its line.
-            Some(Mode::Text { end, raw: false, template: false, .. }) if !rust && end.len() == 1 && !line.ends_with('\\') => {
+            Some(Mode::Text {
+                end,
+                raw: false,
+                template: false,
+                ..
+            }) if !rust && end.len() == 1 && !line.ends_with('\\') => {
                 modes.pop();
                 keep(&mut now, &mut literal, false);
             }
@@ -155,17 +174,31 @@ fn keep(line: &mut Line, literal: &mut String, part: bool) {
 
 /// Whether a text starts here: how long its opening is.
 fn starts(at: &[char], rust: bool, line: usize) -> Option<(usize, Mode)> {
-    let text = |skip: usize, end: Vec<char>, raw: bool, template: bool| Some((skip, Mode::Text { end, raw, template, from: line }));
+    let text = |skip: usize, end: Vec<char>, raw: bool, template: bool| {
+        Some((
+            skip,
+            Mode::Text {
+                end,
+                raw,
+                template,
+                from: line,
+            },
+        ))
+    };
     match at[0] {
         '"' => text(1, vec!['"'], false, false),
         '\'' if !rust => text(1, vec!['\''], false, false),
         // A character, and not the name of a lifetime.
-        '\'' if at.get(1) == Some(&'\\') || at.get(2) == Some(&'\'') => text(1, vec!['\''], false, false),
+        '\'' if at.get(1) == Some(&'\\') || at.get(2) == Some(&'\'') => {
+            text(1, vec!['\''], false, false)
+        }
         '`' if !rust => text(1, vec!['`'], false, true),
         'r' if rust => {
             let marks = at[1..].iter().take_while(|c| **c == '#').count();
             (at.get(1 + marks) == Some(&'"')).then_some(())?;
-            let end = std::iter::once('"').chain(std::iter::repeat_n('#', marks)).collect();
+            let end = std::iter::once('"')
+                .chain(std::iter::repeat_n('#', marks))
+                .collect();
             text(2 + marks, end, true, false)
         }
         _ => None,
@@ -196,9 +229,25 @@ mod tests {
     fn tells_code_from_texts() {
         let text = "const a = \"b c\" + 'd'; // e\nconst f = `g ${h(\"i\")} j\n  k: l\n` + m; /* n\n o */ p(/[\"'`]/.test(q) / 2);\nreturn /r\\/s/;";
         let all = lines(text, false);
-        let code: Vec<String> = all.iter().map(|l| l.code.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
-        assert_eq!(code, ["const a = \" \" + ' ';", "const f = ` ${h(\" \")}", "", "` + m;", "p(/ /.test(q) / 2);", "return / /;"]);
-        assert_eq!((all[0].keys.as_slice(), all[0].texts.as_slice()), (["d".to_string()].as_slice(), ["b c".to_string()].as_slice()));
+        let code: Vec<String> = all
+            .iter()
+            .map(|l| l.code.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            code,
+            [
+                "const a = \" \" + ' ';",
+                "const f = ` ${h(\" \")}",
+                "",
+                "` + m;",
+                "p(/ /.test(q) / 2);",
+                "return / /;"
+            ]
+        );
+        assert_eq!(
+            (all[0].keys.as_slice(), all[0].texts.as_slice()),
+            (["d".to_string()].as_slice(), ["b c".to_string()].as_slice())
+        );
         assert_eq!(all[1].keys, ["i"]);
         assert_eq!(all[2].inside, Some(1));
         assert_eq!(all[2].texts, ["  k: l"]);
@@ -207,9 +256,13 @@ mod tests {
 
     #[test]
     fn knows_rust() {
-        let text = "fn a<'b>(c: &'b str) -> char { '\"' }\nlet d = r#\"SELECT \"e\"\n  FROM f\"#; // g";
+        let text =
+            "fn a<'b>(c: &'b str) -> char { '\"' }\nlet d = r#\"SELECT \"e\"\n  FROM f\"#; // g";
         let all = lines(text, true);
-        assert_eq!(all[0].code.trim_end(), "fn a<'b>(c: &'b str) -> char { ' ' }");
+        assert_eq!(
+            all[0].code.trim_end(),
+            "fn a<'b>(c: &'b str) -> char { ' ' }"
+        );
         assert_eq!(all[2].inside, Some(1));
         assert_eq!(all[2].texts, ["  FROM f"]);
         assert!(all[2].code.trim().starts_with("\"#;"));

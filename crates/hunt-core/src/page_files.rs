@@ -112,14 +112,21 @@ impl Files {
                 );
             }
             // Such as `cart-3f9c2a.js` of `src/cart.js`.
-            let kind = parts.last().and_then(|name| name.rsplit_once('.')).map(|(_, kind)| kind);
+            let kind = parts
+                .last()
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(_, kind)| kind);
             let size = text.len() as u64;
-            let renamed = self.by_name.iter().filter(|(name, _)| size > 0 && name.rsplit_once('.').map(|(_, k)| k) == kind);
+            let renamed = self
+                .by_name
+                .iter()
+                .filter(|(name, _)| size > 0 && name.rsplit_once('.').map(|(_, k)| k) == kind);
             let same: Vec<String> = renamed
                 .flat_map(|(_, files)| files)
                 .filter(|f| {
                     let at = self.root.join(f);
-                    std::fs::metadata(&at).is_ok_and(|m| m.len() == size) && std::fs::read(&at).is_ok_and(|t| t == text.as_bytes())
+                    std::fs::metadata(&at).is_ok_and(|m| m.len() == size)
+                        && std::fs::read(&at).is_ok_and(|t| t == text.as_bytes())
                 })
                 .cloned()
                 .collect();
@@ -577,17 +584,40 @@ mod tests {
     fn a_source_map_that_names_nothing_leaves_the_address() {
         let text = "export {};\n";
         let (_dir, files) = repo(&[("src/shims/locales.ts", "export type A = 1;\n")]);
-        let map = SourceMap { sources: vec![], contents: vec![], tokens: vec![] };
-        let c = ran("/src/shims/locales.ts", Code { text: text.into(), map: Some(map) }, vec![], vec![], &files);
+        let map = SourceMap {
+            sources: vec![],
+            contents: vec![],
+            tokens: vec![],
+        };
+        let c = ran(
+            "/src/shims/locales.ts",
+            Code {
+                text: text.into(),
+                map: Some(map),
+            },
+            vec![],
+            vec![],
+            &files,
+        );
         assert!(c.unknown.is_empty());
     }
 
     #[test]
     fn a_build_may_rename_a_file() {
         let text = "export const cart = 1;\n";
-        let (_dir, files) = repo(&[("src/cart.js", text), ("src/cart.css", text), ("src/other.js", "export const cart = 2;\n")]);
-        assert_eq!(files.find("/assets/cart-3f9c2a.js", Some(text)), (vec!["src/cart.js".to_string()], true));
-        assert_eq!(files.find("/assets/cart-3f9c2a.js", Some("other();\n")), (vec![], false));
+        let (_dir, files) = repo(&[
+            ("src/cart.js", text),
+            ("src/cart.css", text),
+            ("src/other.js", "export const cart = 2;\n"),
+        ]);
+        assert_eq!(
+            files.find("/assets/cart-3f9c2a.js", Some(text)),
+            (vec!["src/cart.js".to_string()], true)
+        );
+        assert_eq!(
+            files.find("/assets/cart-3f9c2a.js", Some("other();\n")),
+            (vec![], false)
+        );
         assert_eq!(files.find("/assets/cart-3f9c2a.js", None), (vec![], false));
     }
 }

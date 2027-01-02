@@ -297,10 +297,15 @@ pub fn coverage_label(v: &Value) -> String {
                 .join("; ")
         }
         Value::Object(m)
-            if !m.is_empty() && m.values().all(|t| t.get("files").is_some_and(Value::is_u64)) =>
+            if !m.is_empty()
+                && m.values()
+                    .all(|t| t.get("files").is_some_and(Value::is_u64)) =>
         {
             let service = |(name, t): (&String, &Value)| {
-                format!("{name}: {} functions in {} files", t["functions"], t["files"])
+                format!(
+                    "{name}: {} functions in {} files",
+                    t["functions"], t["files"]
+                )
             };
             m.iter().map(service).collect::<Vec<_>>().join("; ")
         }
@@ -470,7 +475,9 @@ mod tests {
         assert_eq!(m.edges[0].coverage, Some(serde_json::json!(3)));
         assert_eq!(m.coverage_from.as_deref(), Some("r"));
         let totals = serde_json::json!({"nodes": [{"screen": "a", "services": {"browser": {"files": 3, "functions": 7, "whole_files": 1}}}]});
-        let m = build("p", "main", std::slice::from_ref(&r), |_| Some(totals.clone()));
+        let m = build("p", "main", std::slice::from_ref(&r), |_| {
+            Some(totals.clone())
+        });
         let label = coverage_label(m.screens[0].states[0].coverage.as_ref().unwrap());
         assert_eq!(label, "browser: 7 functions in 3 files");
     }

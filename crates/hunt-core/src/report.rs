@@ -40,12 +40,13 @@ pub fn scenario(outcome: &ScenarioOutcome) -> String {
             }
         }
         if let Some(value) = &step.value
-            && !value.is_null() {
-                let text = serde_json::to_string_pretty(value).unwrap_or_default();
-                for (i, line) in text.lines().enumerate() {
-                    let _ = writeln!(out, "        {}{line}", if i == 0 { "→ " } else { "  " });
-                }
+            && !value.is_null()
+        {
+            let text = serde_json::to_string_pretty(value).unwrap_or_default();
+            for (i, line) in text.lines().enumerate() {
+                let _ = writeln!(out, "        {}{line}", if i == 0 { "→ " } else { "  " });
             }
+        }
         if let Some(err) = &step.error {
             for line in err.message.lines() {
                 let _ = writeln!(out, "        {line}");

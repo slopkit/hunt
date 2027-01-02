@@ -56,7 +56,14 @@ struct File {
 
 impl File {
     fn new(path: &str, text: &str) -> File {
-        File { lexed: if is_code(path) { lexed::lines(text, is_rust(path)) } else { Vec::new() }, text: text.lines().map(String::from).collect() }
+        File {
+            lexed: if is_code(path) {
+                lexed::lines(text, is_rust(path))
+            } else {
+                Vec::new()
+            },
+            text: text.lines().map(String::from).collect(),
+        }
     }
 }
 
@@ -82,14 +89,20 @@ type Found = (BTreeSet<usize>, usize);
 impl Symbols {
     /// Of these files, by path.
     pub fn of(texts: &HashMap<String, String>) -> Self {
-        let files: HashMap<String, File> = texts.iter().map(|(path, text)| (path.clone(), File::new(path, text))).collect();
+        let files: HashMap<String, File> = texts
+            .iter()
+            .map(|(path, text)| (path.clone(), File::new(path, text)))
+            .collect();
         let mut words: HashMap<String, Vec<(Rc<str>, u32, Place)>> = HashMap::new();
         for (path, file) in &files {
             let path: Rc<str> = path.as_str().into();
             let mut add = |line: usize, text: &str, place: Place| {
                 for word in split(text) {
                     let all = words.entry(word.into()).or_default();
-                    if all.last().is_none_or(|last| *last != (path.clone(), line as u32 + 1, place)) {
+                    if all
+                        .last()
+                        .is_none_or(|last| *last != (path.clone(), line as u32 + 1, place))
+                    {
                         all.push((path.clone(), line as u32 + 1, place));
                     }
                 }
@@ -101,10 +114,17 @@ impl Symbols {
             }
             // Styles do not use a name, they are found by it.
             if extension(&path) == "html" {
-                file.text.iter().enumerate().for_each(|(n, line)| add(n, line, Place::Key));
+                file.text
+                    .iter()
+                    .enumerate()
+                    .for_each(|(n, line)| add(n, line, Place::Key));
             }
         }
-        Symbols { files, words, done: RefCell::default() }
+        Symbols {
+            files,
+            words,
+            done: RefCell::default(),
+        }
     }
 
     pub fn text(&self, path: &str) -> Option<&[String]> {
@@ -114,12 +134,28 @@ impl Symbols {
     /// Those that can see a change of this line, which is in the repository as the map knows it.
     pub fn of_line(&self, path: &str, line: u32, runs: Runs) -> Option<BTreeSet<usize>> {
         let file = self.files.get(path)?;
-        self.of_owners(path, owners(path, file, line.checked_sub(1)? as usize)?, runs, false)
+        self.of_owners(
+            path,
+            owners(path, file, line.checked_sub(1)? as usize)?,
+            runs,
+            false,
+        )
     }
 
     /// Those that can see lines that were put in after `line`.
-    pub fn of_added(&self, path: &str, line: u32, added: &[String], runs: Runs) -> Option<BTreeSet<usize>> {
-        let mut text: Vec<String> = self.text(path)?.iter().take(line as usize).cloned().collect();
+    pub fn of_added(
+        &self,
+        path: &str,
+        line: u32,
+        added: &[String],
+        runs: Runs,
+    ) -> Option<BTreeSet<usize>> {
+        let mut text: Vec<String> = self
+            .text(path)?
+            .iter()
+            .take(line as usize)
+            .cloned()
+            .collect();
         let start = text.len();
         text.extend(added.iter().cloned());
         let file = File::new(path, &text.join("\n"));
@@ -136,7 +172,13 @@ impl Symbols {
     }
 
     /// The innermost name that somebody uses says it. What is new and unused is harmless.
-    fn of_owners(&self, path: &str, owners: Vec<Owner>, runs: Runs, new: bool) -> Option<BTreeSet<usize>> {
+    fn of_owners(
+        &self,
+        path: &str,
+        owners: Vec<Owner>,
+        runs: Runs,
+        new: bool,
+    ) -> Option<BTreeSet<usize>> {
         if let [Owner::Name(name), ..] = owners.as_slice()
             && new
             && self.uses(name).is_some_and(|all| all.is_empty())
@@ -146,11 +188,19 @@ impl Symbols {
         if owners.contains(&Owner::Load) && !matches!(owners[0], Owner::Name((Kind::Sql, _))) {
             return None;
         }
-        self.followed(path, owners, runs, &mut BTreeSet::new()).filter(|(_, places)| *places > 0).map(|(ids, _)| ids)
+        self.followed(path, owners, runs, &mut BTreeSet::new())
+            .filter(|(_, places)| *places > 0)
+            .map(|(ids, _)| ids)
     }
 
     /// Who runs code that has one of the names, from the first one that anybody has, and how many places that is.
-    fn followed(&self, path: &str, owners: Vec<Owner>, runs: Runs, seen: &mut BTreeSet<Name>) -> Option<Found> {
+    fn followed(
+        &self,
+        path: &str,
+        owners: Vec<Owner>,
+        runs: Runs,
+        seen: &mut BTreeSet<Name>,
+    ) -> Option<Found> {
         let mut unclear = false;
         let mut column: Option<Found> = None;
         for owner in owners {
@@ -176,7 +226,11 @@ impl Symbols {
                 None => unclear = true,
             }
         }
-        if unclear && column.is_none() { None } else { Some(column.unwrap_or_default()) }
+        if unclear && column.is_none() {
+            None
+        } else {
+            Some(column.unwrap_or_default())
+        }
     }
 
     /// The places that have the name as its kind does.
@@ -187,7 +241,10 @@ impl Symbols {
             Kind::Style => place != Place::Code,
         };
         let all = self.words.get(name.trim_matches('-')).into_iter().flatten();
-        let out: BTreeSet<(Rc<str>, u32)> = all.filter(|(.., place)| fits(*place)).map(|(path, line, _)| (path.clone(), *line)).collect();
+        let out: BTreeSet<(Rc<str>, u32)> = all
+            .filter(|(.., place)| fits(*place))
+            .map(|(path, line, _)| (path.clone(), *line))
+            .collect();
         (out.len() <= MOST_USES).then_some(out)
     }
 
@@ -225,7 +282,9 @@ impl Symbols {
             }
             let all = owners(&path, self.files.get(&*path)?, line as usize - 1)?;
             // Where it is declared, or stands in a type or an import.
-            if all.iter().any(|o| *o == Owner::Nothing || matches!(o, Owner::Name((_, other)) if *other == name.1)) {
+            if all.iter().any(|o| {
+                *o == Owner::Nothing || matches!(o, Owner::Name((_, other)) if *other == name.1)
+            }) {
                 continue;
             }
             let (found, more) = self.followed(&path, all, runs, seen)?;
@@ -242,7 +301,11 @@ impl Symbols {
             let mut fewest: Option<BTreeSet<usize>> = None;
             for name in names {
                 // With no place at all, the name is put together while the page runs, or comes from elsewhere.
-                let Some((found, 1..)) = self.of_name(&(Kind::Style, name.clone()), runs, &mut BTreeSet::new()) else { continue };
+                let Some((found, 1..)) =
+                    self.of_name(&(Kind::Style, name.clone()), runs, &mut BTreeSet::new())
+                else {
+                    continue;
+                };
                 if fewest.as_ref().is_none_or(|f| found.len() < f.len()) {
                     fewest = Some(found);
                 }
@@ -255,7 +318,9 @@ impl Symbols {
 
 /// The words of a text. A hyphen is part of a word, unless it is a minus.
 fn split(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '-'))).map(|w| w.trim_matches('-')).filter(|w| !w.is_empty())
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '-')))
+        .map(|w| w.trim_matches('-'))
+        .filter(|w| !w.is_empty())
 }
 
 fn is_rust(path: &str) -> bool {
@@ -315,7 +380,11 @@ fn owners(path: &str, file: &File, at: usize) -> Option<Vec<Owner>> {
             continue;
         }
         edge = depth;
-        let found = if is_rust(path) { rust_name(code, depth == 0) } else { script_name(code, depth == 0) };
+        let found = if is_rust(path) {
+            rust_name(code, depth == 0)
+        } else {
+            script_name(code, depth == 0)
+        };
         match &found {
             Some(Owner::Nothing) => return Some(vec![Owner::Nothing]),
             Some(Owner::Name(name)) => add(name.clone()),
@@ -337,35 +406,81 @@ fn owners(path: &str, file: &File, at: usize) -> Option<Vec<Owner>> {
 /// What a line of SQL makes, and whether that is a table or the like with parts of its own.
 fn sql_name(line: &str) -> Option<(String, bool)> {
     let upper = line.to_ascii_uppercase();
-    for made in ["CREATE TABLE ", "CREATE UNIQUE INDEX ", "CREATE INDEX ", "CREATE VIEW ", "ALTER TABLE "] {
+    for made in [
+        "CREATE TABLE ",
+        "CREATE UNIQUE INDEX ",
+        "CREATE INDEX ",
+        "CREATE VIEW ",
+        "ALTER TABLE ",
+    ] {
         if upper.starts_with(made) {
             let rest = &line[made.len()..];
             let there = "IF NOT EXISTS ";
-            let rest = rest.get(..there.len()).filter(|r| r.eq_ignore_ascii_case(there)).map_or(rest, |_| &rest[there.len()..]);
+            let rest = rest
+                .get(..there.len())
+                .filter(|r| r.eq_ignore_ascii_case(there))
+                .map_or(rest, |_| &rest[there.len()..]);
             return word(rest).map(|name| (name, true));
         }
     }
-    const TYPES: [&str; 12] = ["TEXT", "INTEGER", "REAL", "BLOB", "INT", "BIGINT", "UUID", "BOOLEAN", "JSONB", "TIMESTAMPTZ", "NUMERIC", "VARCHAR"];
+    const TYPES: [&str; 12] = [
+        "TEXT",
+        "INTEGER",
+        "REAL",
+        "BLOB",
+        "INT",
+        "BIGINT",
+        "UUID",
+        "BOOLEAN",
+        "JSONB",
+        "TIMESTAMPTZ",
+        "NUMERIC",
+        "VARCHAR",
+    ];
     let name = word(line)?;
-    let kind = upper[name.len()..].trim_start().split(|c: char| !c.is_ascii_alphabetic()).next()?;
+    let kind = upper[name.len()..]
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()?;
     TYPES.contains(&kind).then_some((name, false))
 }
 
 fn word(text: &str) -> Option<String> {
     let text = text.trim_start_matches(['#', '*']);
-    let name: String = text.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$')).collect();
+    let name: String = text
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+        .collect();
     (!name.is_empty() && !name.starts_with(|c: char| c.is_numeric())).then_some(name)
 }
 
 /// What a line of a script declares.
 fn script_name(code: &str, top: bool) -> Option<Owner> {
-    if code.starts_with("import ") || code.starts_with("import{") || code.starts_with("export {") || code.starts_with("export * ") {
+    if code.starts_with("import ")
+        || code.starts_with("import{")
+        || code.starts_with("export {")
+        || code.starts_with("export * ")
+    {
         return Some(Owner::Nothing);
     }
     let mut rest = code;
     let mut words = BTreeMap::new();
     'strip: loop {
-        for word in ["export", "default", "declare", "async", "abstract", "public", "private", "protected", "static", "readonly", "override", "get", "set"] {
+        for word in [
+            "export",
+            "default",
+            "declare",
+            "async",
+            "abstract",
+            "public",
+            "private",
+            "protected",
+            "static",
+            "readonly",
+            "override",
+            "get",
+            "set",
+        ] {
             if let Some(r) = rest.strip_prefix(word).and_then(|r| r.strip_prefix(' ')) {
                 words.insert(word, ());
                 rest = r.trim_start();
@@ -384,7 +499,15 @@ fn script_name(code: &str, top: bool) -> Option<Owner> {
             return Some(Owner::Nothing);
         }
     }
-    for kind in ["const ", "let ", "var ", "function ", "function* ", "class ", "enum "] {
+    for kind in [
+        "const ",
+        "let ",
+        "var ",
+        "function ",
+        "function* ",
+        "class ",
+        "enum ",
+    ] {
         if let Some(r) = rest.strip_prefix(kind) {
             return word(r).map(|n| Owner::Name((Kind::Code, n)));
         }
@@ -394,7 +517,11 @@ fn script_name(code: &str, top: bool) -> Option<Owner> {
 
 /// What a line of Rust declares.
 fn rust_name(code: &str, top: bool) -> Option<Owner> {
-    if code.starts_with("use ") || code.starts_with("pub use ") || code.starts_with("mod ") || code.starts_with("pub mod ") {
+    if code.starts_with("use ")
+        || code.starts_with("pub use ")
+        || code.starts_with("mod ")
+        || code.starts_with("pub mod ")
+    {
         return Some(Owner::Nothing);
     }
     let mut rest = code;
@@ -408,7 +535,9 @@ fn rust_name(code: &str, top: bool) -> Option<Owner> {
     for word in ["async ", "unsafe ", "const fn ", "extern \"C\" "] {
         rest = rest.strip_prefix(word).unwrap_or(rest);
     }
-    for kind in ["const ", "static ", "struct ", "enum ", "type ", "trait ", "fn ", "union "] {
+    for kind in [
+        "const ", "static ", "struct ", "enum ", "type ", "trait ", "fn ", "union ",
+    ] {
         if let Some(r) = rest.strip_prefix(kind) {
             return word(r.trim_start_matches("mut ")).map(|n| Owner::Name((Kind::Code, n)));
         }
@@ -423,20 +552,41 @@ fn rust_name(code: &str, top: bool) -> Option<Owner> {
 fn entry(code: &str) -> Option<Owner> {
     let quoted = code.strip_prefix(['"', '\'']);
     let name = match quoted {
-        Some(q) => q.split(['"', '\'']).next().map(String::from).filter(|n| word(n).as_ref() == Some(n))?,
+        Some(q) => q
+            .split(['"', '\''])
+            .next()
+            .map(String::from)
+            .filter(|n| word(n).as_ref() == Some(n))?,
         None => word(code)?,
     };
-    if matches!(name.as_str(), "case" | "default" | "return" | "if" | "for" | "while" | "switch" | "else" | "new" | "await" | "throw" | "try") {
+    if matches!(
+        name.as_str(),
+        "case"
+            | "default"
+            | "return"
+            | "if"
+            | "for"
+            | "while"
+            | "switch"
+            | "else"
+            | "new"
+            | "await"
+            | "throw"
+            | "try"
+    ) {
         return None;
     }
     let after = match quoted {
         Some(q) => q[name.len()..].get(1..)?,
-        None => code.trim_start_matches(['#', '*']).strip_prefix(name.as_str())?,
+        None => code
+            .trim_start_matches(['#', '*'])
+            .strip_prefix(name.as_str())?,
     };
     let after = after.trim_start().trim_start_matches(['?', '!']);
     let named = after.starts_with(':') && !after.starts_with("::")
         || after.starts_with(',')
-        || after.starts_with(" =") || after.starts_with("= ")
+        || after.starts_with(" =")
+        || after.starts_with("= ")
         || after.starts_with(';')
         || (after.starts_with('(') && after.trim_end().ends_with('{'))
         || (after.starts_with('(') && after.contains(") {"));
@@ -444,10 +594,27 @@ fn entry(code: &str) -> Option<Owner> {
 }
 
 /// The same for lines that take the place of `from..=to`, or stand before `from` when `to` is smaller.
-pub fn selectors_of(text: &[String], from: u32, to: u32, added: &[String]) -> Option<Vec<Vec<String>>> {
-    let (start, end) = ((from as usize - 1).min(text.len()), (to as usize).min(text.len()));
-    let whole: Vec<String> = text[..start].iter().chain(added).chain(&text[end.max(start)..]).cloned().collect();
-    if added.is_empty() { Some(Vec::new()) } else { selectors_at(&whole, from, from + added.len() as u32 - 1) }
+pub fn selectors_of(
+    text: &[String],
+    from: u32,
+    to: u32,
+    added: &[String],
+) -> Option<Vec<Vec<String>>> {
+    let (start, end) = (
+        (from as usize - 1).min(text.len()),
+        (to as usize).min(text.len()),
+    );
+    let whole: Vec<String> = text[..start]
+        .iter()
+        .chain(added)
+        .chain(&text[end.max(start)..])
+        .cloned()
+        .collect();
+    if added.is_empty() {
+        Some(Vec::new())
+    } else {
+        selectors_at(&whole, from, from + added.len() as u32 - 1)
+    }
 }
 
 /// The selectors of the rules that lines of a stylesheet touch, each as the names it needs.
@@ -477,7 +644,10 @@ pub fn selectors_at(text: &[String], from: u32, to: u32) -> Option<Vec<Vec<Strin
                 code.insert(n);
             }
             match c {
-                '{' => open.push((if start == 0 { n } else { start }, std::mem::take(&mut head))),
+                '{' => open.push((
+                    if start == 0 { n } else { start },
+                    std::mem::take(&mut head),
+                )),
                 '}' => {
                     let (from, head) = open.pop()?;
                     rules.push((from, n, head));
@@ -520,7 +690,12 @@ mod tests {
     use super::*;
 
     fn symbols(files: &[(&str, &str)]) -> Symbols {
-        Symbols::of(&files.iter().map(|(path, text)| (path.to_string(), text.to_string())).collect())
+        Symbols::of(
+            &files
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect(),
+        )
     }
 
     fn shop() -> Vec<(&'static str, &'static str)> {
@@ -529,11 +704,26 @@ mod tests {
                 "src/words.ts",
                 "export const en = {\n  pay: \"Pay\",\n  help: {\n    why: \"Why\",\n  },\n  gone: \"Gone\",\n};\nconst RATE = 3;\nconst BOTH = RATE * 2;\ninterface Shape {\n  pay: string;\n}\nstart();\n",
             ),
-            ("src/cart.ts", "import { en } from \"./words.ts\";\nexport function cart() {\n  return en.pay;\n}\nexport function other() {\n  return en.help.why + BOTH;\n}\n"),
-            ("src/shop.css", ".basket { color: red; }\n.basket .row,\n.other {\n  color: blue;\n}\n@media print {\n  .basket { color: black; }\n}\np { margin: 0; }\n/* More\n   words. */\n"),
-            ("src/db.ts", "db.run(`\n  CREATE TABLE IF NOT EXISTS visits (\n    seen INTEGER,\n    unused TEXT\n  );\n`);\n"),
-            ("src/cart2.ts", "export const ROUTES = {\n  \"/cart\": cartView,\n};\n"),
-            ("src/page.ts", "export function page() {\n  return h(\"div.basket\", h(\"p.row\"));\n}\n"),
+            (
+                "src/cart.ts",
+                "import { en } from \"./words.ts\";\nexport function cart() {\n  return en.pay;\n}\nexport function other() {\n  return en.help.why + BOTH;\n}\n",
+            ),
+            (
+                "src/shop.css",
+                ".basket { color: red; }\n.basket .row,\n.other {\n  color: blue;\n}\n@media print {\n  .basket { color: black; }\n}\np { margin: 0; }\n/* More\n   words. */\n",
+            ),
+            (
+                "src/db.ts",
+                "db.run(`\n  CREATE TABLE IF NOT EXISTS visits (\n    seen INTEGER,\n    unused TEXT\n  );\n`);\n",
+            ),
+            (
+                "src/cart2.ts",
+                "export const ROUTES = {\n  \"/cart\": cartView,\n};\n",
+            ),
+            (
+                "src/page.ts",
+                "export function page() {\n  return h(\"div.basket\", h(\"p.row\"));\n}\n",
+            ),
         ]
     }
 
@@ -552,10 +742,17 @@ mod tests {
     #[test]
     fn a_line_outside_functions_is_for_those_that_use_its_name() {
         let s = symbols(&shop());
-        let at = |line| s.of_line("src/words.ts", line, &runs).map(|ids| ids.into_iter().collect::<Vec<_>>());
+        let at = |line| {
+            s.of_line("src/words.ts", line, &runs)
+                .map(|ids| ids.into_iter().collect::<Vec<_>>())
+        };
         assert_eq!(at(2), Some(vec![1]));
         assert_eq!(at(4), Some(vec![2]));
-        assert_eq!(at(6), Some(vec![1, 2]), "nobody has the name, so those of the table count");
+        assert_eq!(
+            at(6),
+            Some(vec![1, 2]),
+            "nobody has the name, so those of the table count"
+        );
         assert_eq!(at(8), Some(vec![2]), "by way of another constant");
         assert_eq!(at(11), Some(vec![]), "a type");
         assert_eq!(at(13), None, "it runs when the file is loaded");
@@ -566,11 +763,21 @@ mod tests {
         let s = symbols(&shop());
         let add = |line, added: &[&str]| {
             let added: Vec<String> = added.iter().map(|a| a.to_string()).collect();
-            s.of_added("src/words.ts", line, &added, &runs).map(|ids| ids.into_iter().collect::<Vec<_>>())
+            s.of_added("src/words.ts", line, &added, &runs)
+                .map(|ids| ids.into_iter().collect::<Vec<_>>())
         };
-        assert_eq!(add(2, &["  brand: \"New\",", "  deep: {", "    newer: 1,", "  },"]), Some(vec![]));
+        assert_eq!(
+            add(
+                2,
+                &["  brand: \"New\",", "  deep: {", "    newer: 1,", "  },"]
+            ),
+            Some(vec![])
+        );
         assert_eq!(add(2, &["  pay: \"Twice\","]), Some(vec![1]));
-        assert_eq!(add(7, &["", "/** What for. */", "const FRESH = 1;"]), Some(vec![]));
+        assert_eq!(
+            add(7, &["", "/** What for. */", "const FRESH = 1;"]),
+            Some(vec![])
+        );
         assert_eq!(add(7, &["start(2);"]), None);
     }
 
@@ -580,33 +787,60 @@ mod tests {
         files.push(("src/ask.ts", "const a = `SELECT seen FROM visits`;"));
         let s = symbols(&files);
         assert_eq!(s.of_line("src/db.ts", 3, &runs), Some(BTreeSet::from([3])));
-        assert_eq!(s.of_line("src/db.ts", 4, &runs), Some(BTreeSet::from([3])), "those of the table");
+        assert_eq!(
+            s.of_line("src/db.ts", 4, &runs),
+            Some(BTreeSet::from([3])),
+            "those of the table"
+        );
         assert_eq!(s.of_line("src/db.ts", 1, &runs), None);
     }
 
     #[test]
     fn a_column_does_not_bring_those_above_it() {
         let files = [
-            ("src/db.ts", "db.run(`\n  CREATE TABLE visits (\n    id INTEGER,\n    seen INTEGER\n  );\n`);\n"),
+            (
+                "src/db.ts",
+                "db.run(`\n  CREATE TABLE visits (\n    id INTEGER,\n    seen INTEGER\n  );\n`);\n",
+            ),
             ("src/cart.ts", "\n`SELECT id FROM carts`\n"),
             ("src/ask.ts", "`SELECT seen FROM visits`;"),
         ];
-        assert_eq!(symbols(&files).of_line("src/db.ts", 4, &runs), Some(BTreeSet::from([3])));
+        assert_eq!(
+            symbols(&files).of_line("src/db.ts", 4, &runs),
+            Some(BTreeSet::from([3]))
+        );
     }
 
     #[test]
     fn a_common_word_is_for_those_that_use_what_it_is_in() {
         let many = "id;\n".repeat(MOST_USES + 1);
-        let files = [("src/a.ts", "const Shape = {\n  id: 1,\n};\n"), ("src/b.ts", &many), ("src/page.ts", "Shape;\n")];
-        assert_eq!(symbols(&files).of_line("src/a.ts", 2, &runs), Some(BTreeSet::from([3])));
+        let files = [
+            ("src/a.ts", "const Shape = {\n  id: 1,\n};\n"),
+            ("src/b.ts", &many),
+            ("src/page.ts", "Shape;\n"),
+        ];
+        assert_eq!(
+            symbols(&files).of_line("src/a.ts", 2, &runs),
+            Some(BTreeSet::from([3]))
+        );
     }
 
     #[test]
     fn a_rule_is_for_those_that_have_its_names() {
         let s = symbols(&shop());
         let text = s.text("src/shop.css").unwrap();
-        let at = |a, b| selectors_at(text, a, b).and_then(|r| s.of_selectors(&r, &runs)).map(|ids| ids.into_iter().collect::<Vec<_>>());
-        assert_eq!(selectors_at(text, 2, 4), Some(vec![["basket", "row"].map(String::from).to_vec(), vec!["other".into()]]));
+        let at = |a, b| {
+            selectors_at(text, a, b)
+                .and_then(|r| s.of_selectors(&r, &runs))
+                .map(|ids| ids.into_iter().collect::<Vec<_>>())
+        };
+        assert_eq!(
+            selectors_at(text, 2, 4),
+            Some(vec![
+                ["basket", "row"].map(String::from).to_vec(),
+                vec!["other".into()]
+            ])
+        );
         assert_eq!(at(1, 1), Some(vec![3]));
         assert_eq!(at(7, 7), Some(vec![3]));
         assert_eq!(at(6, 6), None, "what is for print is unclear");
@@ -616,10 +850,28 @@ mod tests {
 
     #[test]
     fn rust_has_names_too() {
-        let text: Vec<String> = ["use a::B;", "#[derive(Debug)]", "pub(crate) struct Job {", "    /// What.", "    pub id: u32,", "}", "const MOST: usize =", "    3;", "impl Job {"].map(String::from).to_vec();
+        let text: Vec<String> = [
+            "use a::B;",
+            "#[derive(Debug)]",
+            "pub(crate) struct Job {",
+            "    /// What.",
+            "    pub id: u32,",
+            "}",
+            "const MOST: usize =",
+            "    3;",
+            "impl Job {",
+        ]
+        .map(String::from)
+        .to_vec();
         let file = File::new("a.rs", &text.join("\n"));
         let of = |line: usize| owners("a.rs", &file, line - 1);
-        let names = |n: &[&str]| Some(n.iter().map(|n| Owner::Name((Kind::Code, n.to_string()))).collect::<Vec<_>>());
+        let names = |n: &[&str]| {
+            Some(
+                n.iter()
+                    .map(|n| Owner::Name((Kind::Code, n.to_string())))
+                    .collect::<Vec<_>>(),
+            )
+        };
         assert_eq!(of(1), Some(vec![Owner::Nothing]));
         assert_eq!(of(2), None);
         assert_eq!(of(3), names(&["Job"]));

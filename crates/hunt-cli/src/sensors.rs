@@ -31,6 +31,13 @@ struct Inbox {
 
 type Shared = Arc<Mutex<Inbox>>;
 
+/// A panic in one request leaves nothing half written here.
+fn locked(inbox: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
+    inbox
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub struct Receiver {
     pub url: String,
     inbox: Shared,
@@ -64,16 +71,19 @@ impl Receiver {
     pub async fn finish(self, quiet: Duration) -> (Found, Coverage) {
         // The Sensors may not have begun with the last Scenario yet.
         let end = Instant::now();
-        self.inbox.lock().unwrap().last = end;
+        locked(&self.inbox).last = end;
         loop {
-            let last = self.inbox.lock().unwrap().last;
+            let last = locked(&self.inbox).last;
             if last.elapsed() >= quiet || end.elapsed() > PATIENCE {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let mut inbox = self.inbox.lock().unwrap();
-        (std::mem::take(&mut inbox.found), std::mem::take(&mut inbox.startup))
+        let mut inbox = locked(&self.inbox);
+        (
+            std::mem::take(&mut inbox.found),
+            std::mem::take(&mut inbox.startup),
+        )
     }
 }
 
@@ -160,7 +170,7 @@ fn keep(
     about: &Value,
     functions: &Value,
 ) {
-    let mut inbox = inbox.lock().unwrap();
+    let mut inbox = locked(inbox);
     inbox.last = Instant::now();
     let Some(file) = text(&about["file"]) else {
         return;

@@ -60,6 +60,12 @@ pub struct Library {
     pub parts: HashMap<CodeKey, BTreeSet<Part>>,
 }
 
+/// A panic elsewhere leaves nothing half written here.
+pub(crate) fn locked<T>(one: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    one.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// What ran in one script or stylesheet, by Step. A Step with no parts only loaded it.
 type Used = BTreeMap<usize, BTreeMap<Part, f64>>;
 
@@ -297,7 +303,7 @@ impl Listener {
         };
         self.scripts
             .insert((session.to_string(), id.to_string()), key.clone());
-        if self.library.lock().unwrap().codes.contains_key(&key) {
+        if locked(&self.library).codes.contains_key(&key) {
             return Ok(());
         }
         let params = json!({ "scriptId": id });
@@ -338,13 +344,11 @@ impl Listener {
 
     /// Keeps the text of a script or stylesheet, and fetches its source map.
     fn keep(&mut self, key: CodeKey, url: &str, map: String, text: String) {
-        if self.library.lock().unwrap().codes.contains_key(&key) {
+        if locked(&self.library).codes.contains_key(&key) {
             return;
         }
         if map.is_empty() {
-            self.library
-                .lock()
-                .unwrap()
+            locked(&self.library)
                 .codes
                 .insert(key, Arc::new(Code { text, map: None }));
             return;
@@ -471,9 +475,7 @@ impl Listener {
                                 .entry(part.clone())
                                 .or_default() += count;
                         }
-                        self.library
-                            .lock()
-                            .unwrap()
+                        locked(&self.library)
                             .parts
                             .entry(key.clone())
                             .or_default()
@@ -542,7 +544,7 @@ impl Listener {
             code: HashMap::new(),
             files: std::mem::take(&mut self.files),
         };
-        let mut library = self.library.lock().unwrap();
+        let mut library = locked(&self.library);
         for (ids, used) in [
             (&self.scripts, &mut self.calls),
             (&self.sheets, &mut self.rules),
@@ -637,7 +639,7 @@ async fn serve(
             },
             Some(map) = l.maps.join_next() => {
                 if let Ok((key, code)) = map {
-                    l.library.lock().unwrap().codes.insert(key, Arc::new(code));
+                    locked(&l.library).codes.insert(key, Arc::new(code));
                 }
                 Ok(())
             }

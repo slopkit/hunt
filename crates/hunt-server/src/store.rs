@@ -193,7 +193,8 @@ impl Store {
             #[serde(default)]
             edges: serde_json::Value,
         }
-        let Graph { nodes, edges } = serde_json::from_slice(&self.read_run_map(project, id)?).ok()?;
+        let Graph { nodes, edges } =
+            serde_json::from_slice(&self.read_run_map(project, id)?).ok()?;
         Some(serde_json::json!({ "nodes": nodes, "edges": edges }))
     }
 }
